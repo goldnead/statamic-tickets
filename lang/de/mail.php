@@ -1,0 +1,45 @@
+<?php
+
+// Ohne Du und ohne Sie, wie die Seiten.
+return [
+    'hello' => 'Hallo :name,',
+    'hello_nobody' => 'Guten Tag,',
+    'to_order' => 'Bestellung ansehen',
+    'questions' => 'Fragen zur Veranstaltung? Einfach auf diese E-Mail antworten.',
+
+    'tickets' => [
+        'subject' => 'Karten für :event',
+        'body' => 'hier ist die Karte für :event. Am Einlass reicht der Code auf dem Handy oder auf Papier.|hier sind die :count Karten für :event. Am Einlass reicht je Person ein Code, auf dem Handy oder auf Papier.',
+        'alt' => 'Code für den Einlass, :type',
+        'no_images' => 'Kein Code zu sehen? Er steht auch auf der Seite der Bestellung.',
+        'keep' => 'Jeder Code gilt einmal. Wer ihn hat, kommt damit hinein, also bitte nicht öffentlich teilen.',
+    ],
+    'moved' => [
+        'subject' => 'Neuer Termin: :event',
+        'body' => ':event ist verlegt. Der neue Termin ist :when. Bisher war es :previous. Die Karten gelten weiter. Wer am neuen Termin nicht kann, antwortet bitte auf diese E-Mail.',
+    ],
+    'called_off' => [
+        'subject' => 'Abgesagt: :event',
+        'body' => ':event am :when findet nicht statt. Um die Erstattung kümmert sich :seller. Sobald das Geld unterwegs ist, kommt noch eine E-Mail.',
+    ],
+    'refunded' => [
+        'subject' => 'Erstattung für :event',
+        'body' => 'eine Karte für :event ist storniert und wird erstattet. Das Geld kommt auf dem Weg zurück, auf dem es bezahlt wurde. Das dauert meistens ein paar Werktage.|:count Karten für :event sind storniert und werden erstattet. Das Geld kommt auf dem Weg zurück, auf dem es bezahlt wurde. Das dauert meistens ein paar Werktage.',
+    ],
+    'cancelled' => [
+        'subject' => 'Storniert: :event',
+        'body' => 'eine Karte für :event ist storniert und gilt nicht mehr.|:count Karten für :event sind storniert und gelten nicht mehr.',
+    ],
+    'chargeback' => [
+        'subject' => 'Karten für :event gelten nicht mehr',
+        'body' => 'die Bank hat die Zahlung für die Bestellung :number zurückgeholt. Die Karten für :event gelten deshalb nicht mehr. War das ein Versehen, hilft eine Antwort auf diese E-Mail.',
+    ],
+    'overbooked' => [
+        'subject' => 'Leider keine Plätze mehr: :event',
+        'body' => 'die Zahlung für :event kam erst an, als keine Plätze mehr frei waren. Es gibt deshalb leider keine Karten. :seller erstattet den Betrag von :total.',
+    ],
+    'overbooked_seller' => [
+        'subject' => 'Bitte erstatten: Bestellung :number für :event',
+        'body' => 'eine Zahlung über :total kam an, als für :event am :when keine Plätze mehr frei waren. Die Bestellung :number von :name hat keine Karten bekommen. Bitte das Geld erstatten oder die Plätze erhöhen und eine neue Bestellung vereinbaren.',
+    ],
+];

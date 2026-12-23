@@ -1,0 +1,250 @@
+<?php
+
+use Goldnead\StatamicPayments\Models\Payment;
+use Goldnead\Tickets\Enums\OrderStatus;
+use Goldnead\Tickets\Enums\TicketStatus;
+use Goldnead\Tickets\Exceptions\OrderRefused;
+use Goldnead\Tickets\Mail\Notice;
+use Goldnead\Tickets\Mail\TicketsMail;
+use Goldnead\Tickets\Models\Order;
+use Goldnead\Tickets\Models\Ticket;
+use Illuminate\Support\Facades\Mail;
+
+it('sells tickets from the choice to the e-mail', function () {
+    Mail::fake();
+    $sale = $this->sale(['note' => 'Einlass ab 18 Uhr']);
+    [$regular, $reduced] = $sale->types;
+
+    $this->get($sale->url())->assertOk()
+        ->assertSee('Winterkonzert')->assertSee('Stadtkirche')->assertSee('15,00 €')->assertSee('9,50 €')->assertSee('Einlass ab 18 Uhr')
+        ->assertHeader('X-Statamic-Uncacheable', 'true')->assertHeader('Cache-Control', 'no-store, private');
+
+    $wanted = [$regular->uuid => 2, $reduced->uuid => 1];
+
+    // § 312j BGB: what, how much, who, and the words on the button.
+    app()->setLocale('de');
+    $this->get($sale->url(['t' => $wanted]))->assertOk()
+        ->assertSee('2 × Normalpreis')->assertSee('39,50 €')->assertSee('Chor Klangfarben e. V.')->assertSee('Musterweg 1, 76131 Karlsruhe')
+        ->assertSee('kein Widerrufsrecht')->assertSee('Zahlungspflichtig bestellen');
+
+    $this->post(route('tickets.sale.order', $sale->uuid), ['t' => $wanted, 'total' => 3950, 'name' => 'Gerda Gast', 'email' => 'gerda@example.test'])
+        ->assertRedirect('https://pay.test/'.$this->provider->lastId());
+
+    $order = $this->lastOrder();
+    expect($order->status)->toBe(OrderStatus::Held)
+        ->and($sale->fresh()->taken)->toBe(3)
+        ->and($this->provider->payments[$this->provider->lastId()]['payload']['amount'])->toBe(['currency' => 'EUR', 'value' => '39.50'])
+        ->and($this->provider->payments[$this->provider->lastId()]['payload']['redirectUrl'])->toBe($order->url());
+
+    $this->get($order->url())->assertOk()->assertSee('noch offen')->assertDontSee('<svg', false);
+    Mail::assertNothingSent();
+
+    $this->providerSays(Payment::STATUS_PAID);
+
+    expect($order->fresh()->status)->toBe(OrderStatus::Paid)
+        ->and($order->validTickets()->count())->toBe(3)
+        ->and($order->fresh()->mailed_at)->not->toBeNull();
+    Mail::assertSent(TicketsMail::class, fn (TicketsMail $mail) => $mail->hasTo('gerda@example.test') && $mail->hasReplyTo('chor@example.test'));
+    $this->get($order->url())->assertOk()->assertSee('<svg', false);
+
+    // Providers repeat themselves.
+    $this->providerSays(Payment::STATUS_PAID);
+    Mail::assertSent(TicketsMail::class, 1);
+    expect($sale->fresh()->taken)->toBe(3);
+});
+
+it('hands out free tickets without a payment provider', function () {
+    Mail::fake();
+    // No account at all: free tickets are what this seller can do.
+    $sale = $this->sale(['seller_id' => $this->seller(['payout' => null])->id], [['name' => 'Eintritt frei', 'price_cent' => 0]]);
+
+    $next = $this->order($sale, [2]);
+
+    expect($next)->toBe($this->lastOrder()->url())
+        ->and($this->lastOrder()->status)->toBe(OrderStatus::Paid)
+        ->and($this->provider->payments)->toBe([]);
+    Mail::assertSent(TicketsMail::class, 1);
+});
+
+it('never sends the money of a seller without an account to the site', function () {
+    $sale = $this->sale();
+    $sale->seller->update(['payout' => null]);
+
+    $this->order($sale, [1]);
+})->throws(OrderRefused::class);
+
+it('takes the price from the server', function () {
+    $sale = $this->sale();
+
+    $this->post(route('tickets.sale.order', $sale->uuid), ['t' => [$sale->types[0]->uuid => 1], 'total' => 1, 'name' => 'G', 'email' => 'g@example.test'])
+        ->assertRedirect()->assertSessionHas('tickets.problem', __('tickets::public.refused.price_changed'));
+
+    expect(Order::query()->count())->toBe(0)->and($sale->fresh()->taken)->toBe(0);
+});
+
+it('refuses what cannot be bought', function (array $change, array $wanted, string $reason) {
+    $sale = $this->sale(['capacity' => 5, 'max_per_order' => 4], [
+        ['name' => 'Normalpreis', 'price_cent' => 1500],
+        ['name' => 'Ermäßigt', 'price_cent' => 950, 'quota' => 2],
+        ['name' => 'Frühbucher', 'price_cent' => 900, 'available_until' => now()->subDay()],
+    ]);
+    $sale->forceFill($change)->save();
+
+    expect(fn () => $this->order($sale, $wanted))->toThrow(OrderRefused::class, __('tickets::public.refused.'.$reason, [
+        'type' => $reason === 'type_sold_out' ? 'Normalpreis' : 'Ermäßigt', 'count' => 2, 'max' => 4,
+    ]))->and(Order::query()->count())->toBe(0);
+})->with([
+    'closed' => [['is_open' => false], [1], 'closed'],
+    'nothing chosen' => [[], [0, 0], 'empty'],
+    'more than one order may hold' => [[], [5], 'too_many'],
+    'more than the quota' => [[], [0, 3], 'type_left'],
+    'early bird is over' => [[], [0, 0, 1], 'type'],
+    'full' => [['taken' => 5], [1], 'type_sold_out'],
+    'negative' => [[], [-1], 'quantity'],
+]);
+
+it('stops selling when the date is called off or has begun', function () {
+    $sale = $this->sale();
+    expect($sale->isOnSale())->toBeTrue();
+
+    $sale->occurrence->update(['presale_starts_at' => now()->addDay()]);
+    expect($sale->fresh()->isOnSale())->toBeFalse();
+
+    $sale->occurrence->update(['presale_starts_at' => null]);
+    $sale->occurrence->cancel();
+    expect($sale->fresh()->isOnSale())->toBeFalse();
+
+    $sale = $this->sale();
+    $this->travelTo($sale->occurrence->starts_at->addMinute());
+    expect($sale->fresh()->isOnSale())->toBeFalse();
+});
+
+it('makes one order of a double click', function () {
+    $sale = $this->sale();
+
+    $first = $this->order($sale, [2]);
+    $second = $this->order($sale, [2]);
+
+    expect($second)->toBe($first)->and(Order::query()->count())->toBe(1)->and($sale->fresh()->taken)->toBe(2);
+});
+
+it('replaces the open order when somebody goes back and chooses again', function () {
+    $sale = $this->sale();
+
+    $this->order($sale, [4]);
+    $this->order($sale, [1]);
+
+    expect($sale->fresh()->taken)->toBe(1)
+        ->and(Order::query()->orderBy('id')->pluck('status')->all())->toBe([OrderStatus::Released, OrderStatus::Held]);
+});
+
+it('keeps the open order when its payment cannot be closed', function () {
+    $sale = $this->sale();
+    $this->order($sale, [4]);
+    $this->provider->closes = false;
+
+    expect(fn () => $this->order($sale, [1]))->toThrow(OrderRefused::class, __('tickets::public.refused.still_open'))
+        ->and($sale->fresh()->taken)->toBe(4);
+});
+
+it('gives the seats back when the payment cannot be started', function () {
+    $sale = $this->sale();
+    $this->provider->isDown = true;
+
+    $this->post(route('tickets.sale.order', $sale->uuid), ['t' => [$sale->types[0]->uuid => 2], 'total' => 3000, 'name' => 'G', 'email' => 'g@example.test'])
+        ->assertRedirect()->assertSessionHas('tickets.problem', __('tickets::public.refused.checkout'));
+
+    expect($sale->fresh()->taken)->toBe(0)->and($this->lastOrder()->status)->toBe(OrderStatus::Released);
+});
+
+it('gives the seats back when the payment fails', function () {
+    $sale = $this->sale();
+    $this->order($sale, [2, 1]);
+
+    $this->providerSays(Payment::STATUS_FAILED);
+
+    expect($sale->fresh()->taken)->toBe(0)
+        ->and($sale->types()->pluck('taken')->all())->toBe([0, 0])
+        ->and(Ticket::query()->where('status', TicketStatus::Released->value)->count())->toBe(3);
+    $this->get($this->lastOrder()->url())->assertOk();
+});
+
+it('ends a reservation when its time is up', function () {
+    $sale = $this->sale();
+    $this->order($sale, [2]);
+
+    $this->artisan('tickets:release')->assertSuccessful();
+    expect($sale->fresh()->taken)->toBe(2);
+
+    $this->travel(16)->minutes();
+    $this->artisan('tickets:release')->assertSuccessful();
+
+    expect($sale->fresh()->taken)->toBe(0)->and($this->provider->payments[$this->provider->lastId()]['status'])->toBe(Payment::STATUS_CANCELED);
+});
+
+it('keeps the seats of somebody who paid while the time ran out', function () {
+    $sale = $this->sale();
+    $this->order($sale, [2]);
+    // Paid, but the notice has not arrived.
+    $this->provider->payments[$this->provider->lastId()]['status'] = Payment::STATUS_PAID;
+
+    $this->travel(16)->minutes();
+    $this->artisan('tickets:release');
+
+    expect($this->lastOrder()->status)->toBe(OrderStatus::Paid)->and($sale->fresh()->taken)->toBe(2);
+});
+
+it('waits for a payment nobody can close, but not for ever', function () {
+    $sale = $this->sale();
+    $this->order($sale, [2]);
+    $this->provider->closes = false;
+
+    $this->travel(2)->hours();
+    $this->artisan('tickets:release');
+    expect($sale->fresh()->taken)->toBe(2);
+
+    $this->travel(24)->hours();
+    $this->artisan('tickets:release');
+    expect($sale->fresh()->taken)->toBe(0);
+
+    // The transfer arrives two days later and there is still room.
+    $this->travel(24)->hours();
+    $this->providerSays(Payment::STATUS_PAID);
+    expect($this->lastOrder()->status)->toBe(OrderStatus::Paid)->and($sale->fresh()->taken)->toBe(2);
+});
+
+it('says so when money arrives for a hall that is full', function () {
+    Mail::fake();
+    $sale = $this->sale(['capacity' => 2]);
+    $this->order($sale, [2], 'late');
+    $late = $this->provider->lastId();
+    $lateOrder = $this->lastOrder();
+    $this->provider->closes = false;
+    $this->travel(26)->hours();
+    $this->artisan('tickets:release');
+
+    $this->paidOrder($sale, [2], 'quick');
+    $this->providerSays(Payment::STATUS_PAID, $late);
+
+    expect($lateOrder->fresh()->status)->toBe(OrderStatus::Overbooked)
+        ->and($sale->fresh()->taken)->toBe(2)
+        ->and(Ticket::query()->where('status', TicketStatus::Valid->value)->count())->toBe(2);
+    Mail::assertSent(Notice::class, fn (Notice $mail) => $mail->kind === 'overbooked' && $mail->hasTo('gast@example.test'));
+    Mail::assertSent(Notice::class, fn (Notice $mail) => $mail->kind === 'overbooked_seller' && $mail->hasTo('chor@example.test'));
+    $this->get($lateOrder->url())->assertOk()->assertDontSee('<svg', false);
+});
+
+it('keeps the sale when the e-mail cannot be sent', function () {
+    $sale = $this->sale();
+    config(['mail.default' => 'broken', 'mail.mailers.broken' => ['transport' => 'nonsense']]);
+
+    $order = $this->paidOrder($sale, [1]);
+
+    expect($order->status)->toBe(OrderStatus::Paid)->and($order->mailed_at)->toBeNull();
+});
+
+it('sells a ticket at no other till of the site', function () {
+    $sale = $this->sale();
+
+    expect(app(Goldnead\StatamicPayments\Support\Catalogue::class)->find('ticket:'.$sale->types[0]->uuid))->toBeNull();
+});

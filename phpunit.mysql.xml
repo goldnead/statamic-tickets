@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    The same suite against a real MySQL server, and with it the tests in
+    tests/Concurrency, which SQLite cannot answer: it lets one writer in at a
+    time, so two buyers never meet.
+
+        docker run -d -name tickets-test-mysql -p 127.0.0.1:13397:3306 \
+            -e MYSQL_ROOT_PASSWORD=tickets -e MYSQL_DATABASE=tickets_test \
+            -tmpfs /var/lib/mysql mysql:8.0            (each option with two dashes)
+        vendor/bin/pest -c phpunit.mysql.xml
+
+    The database is emptied on every run. For Postgres set DB_DRIVER=pgsql and
+    the port.
+-->
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="./vendor/phpunit/phpunit/phpunit.xsd"
+         bootstrap="vendor/autoload.php"
+         colors="true"
+         failOnWarning="true"
+         failOnRisky="true"
+         failOnEmptyTestSuite="true">
+    <testsuites>
+        <testsuite name="Tests">
+            <directory suffix="Test.php">tests</directory>
+        </testsuite>
+    </testsuites>
+    <source>
+        <include>
+            <directory>./src</directory>
+        </include>
+    </source>
+    <php>
+        <env name="APP_ENV" value="testing"/>
+        <env name="BCRYPT_ROUNDS" value="4"/>
+        <env name="CACHE_STORE" value="array"/>
+        <env name="SESSION_DRIVER" value="array"/>
+        <env name="QUEUE_CONNECTION" value="sync"/>
+        <env name="DB_DRIVER" value="mysql"/>
+        <env name="DB_HOST" value="127.0.0.1"/>
+        <env name="DB_PORT" value="13397"/>
+        <env name="DB_DATABASE" value="tickets_test"/>
+        <env name="DB_USERNAME" value="root"/>
+        <env name="DB_PASSWORD" value="tickets"/>
+    </php>
+</phpunit>

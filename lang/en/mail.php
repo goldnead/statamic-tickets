@@ -1,0 +1,44 @@
+<?php
+
+return [
+    'hello' => 'Hello :name,',
+    'hello_nobody' => 'Hello,',
+    'to_order' => 'View the order',
+    'questions' => 'Questions about the event? Just reply to this e-mail.',
+
+    'tickets' => [
+        'subject' => 'Tickets for :event',
+        'body' => 'here is the ticket for :event. At the door the code is enough, on a phone or on paper.|here are the :count tickets for :event. At the door one code per person is enough, on a phone or on paper.',
+        'alt' => 'Entry code, :type',
+        'no_images' => 'No code to be seen? It is also on the page of the order.',
+        'keep' => 'Every code works once. Whoever has it gets in with it, so please do not share it in public.',
+    ],
+    'moved' => [
+        'subject' => 'New date: :event',
+        'body' => ':event has been moved. The new date is :when. It was :previous. The tickets stay valid. If the new date does not work, please reply to this e-mail.',
+    ],
+    'called_off' => [
+        'subject' => 'Cancelled: :event',
+        'body' => ':event on :when will not take place. :seller takes care of the refund. There will be another e-mail once the money is on its way.',
+    ],
+    'refunded' => [
+        'subject' => 'Refund for :event',
+        'body' => 'one ticket for :event has been cancelled and will be refunded. The money goes back the way it was paid. This usually takes a few working days.|:count tickets for :event have been cancelled and will be refunded. The money goes back the way it was paid. This usually takes a few working days.',
+    ],
+    'cancelled' => [
+        'subject' => 'Cancelled: :event',
+        'body' => 'one ticket for :event has been cancelled and is no longer valid.|:count tickets for :event have been cancelled and are no longer valid.',
+    ],
+    'chargeback' => [
+        'subject' => 'Tickets for :event are no longer valid',
+        'body' => 'the bank has taken back the payment for order :number. The tickets for :event are therefore no longer valid. If this was a mistake, please reply to this e-mail.',
+    ],
+    'overbooked' => [
+        'subject' => 'No seats left: :event',
+        'body' => 'the payment for :event arrived when no seats were left. Unfortunately there are no tickets. :seller will refund the amount of :total.',
+    ],
+    'overbooked_seller' => [
+        'subject' => 'Please refund: order :number for :event',
+        'body' => 'a payment of :total arrived when no seats were left for :event on :when. Order :number by :name did not get any tickets. Please refund the money, or raise the number of seats and arrange a new order.',
+    ],
+];

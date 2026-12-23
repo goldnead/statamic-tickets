@@ -1,0 +1,98 @@
+<?php
+
+namespace Goldnead\Tickets\Tests\Fakes;
+
+use Goldnead\StatamicPayments\Contracts\ClosesCheckout;
+use Goldnead\StatamicPayments\Contracts\PaymentGateway;
+use Goldnead\StatamicPayments\Contracts\RefundGateway;
+use Goldnead\StatamicPayments\Contracts\RefundHistory;
+use Goldnead\StatamicPayments\Models\Payment;
+use Goldnead\StatamicPayments\Support\CheckoutSession;
+use Goldnead\StatamicPayments\Support\ProviderUnavailable;
+use Goldnead\StatamicPayments\Support\RefundRejected;
+use Goldnead\StatamicPayments\Support\RemotePayment;
+use RuntimeException;
+
+/** Stands in for Mollie: remembers payments and does what the test tells it. */
+class FakeProvider implements ClosesCheckout, PaymentGateway, RefundGateway, RefundHistory
+{
+    /** @var array<string, array{status: string, payload: array<string, mixed>}> */
+    public array $payments = [];
+
+    /** @var list<array{id: string, amount: int, target: string}> */
+    public array $refunds = [];
+
+    public bool $isDown = false;
+
+    /** Some methods cannot be cancelled, a bank transfer for example. */
+    public bool $closes = true;
+
+    /** "rejected": a clear no. "timeout": nobody knows. */
+    public ?string $refundFails = null;
+
+    public function provider(): string
+    {
+        return 'mollie';
+    }
+
+    public function createPayment(array $payload): CheckoutSession
+    {
+        if ($this->isDown) {
+            throw new RuntimeException('The provider is down.');
+        }
+
+        $id = 'tr_'.bin2hex(random_bytes(6));
+        $this->payments[$id] = ['status' => Payment::STATUS_OPEN, 'payload' => $payload];
+
+        return new CheckoutSession($id, 'https://pay.test/'.$id);
+    }
+
+    public function fetch(string $providerId): RemotePayment
+    {
+        if ($this->isDown) {
+            throw new ProviderUnavailable('The provider is down.');
+        }
+
+        return new RemotePayment($providerId, $this->payments[$providerId]['status'], amountCent: null);
+    }
+
+    public function closeCheckout(string $providerId): void
+    {
+        if ($this->isDown) {
+            throw new ProviderUnavailable('The provider is down.');
+        }
+
+        if ($this->closes && $this->payments[$providerId]['status'] === Payment::STATUS_OPEN) {
+            $this->payments[$providerId]['status'] = Payment::STATUS_CANCELED;
+        }
+    }
+
+    public function refundTarget(string $providerId): string
+    {
+        return $providerId;
+    }
+
+    public function refund(string $target, int $amountCent, string $currency, string $token): array
+    {
+        if ($this->refundFails !== null) {
+            throw $this->refundFails === 'rejected' ? new RefundRejected('No balance.', 422) : new RuntimeException('Timeout.');
+        }
+
+        $this->refunds[] = ['id' => $id = 're_'.count($this->refunds), 'amount' => $amountCent, 'target' => $target];
+
+        return ['reference' => $id, 'completed' => true];
+    }
+
+    public function refundsFor(string $target, bool $includeUnsettled = false): array
+    {
+        return array_values(array_map(
+            fn (array $refund) => ['id' => $refund['id'], 'amount' => $refund['amount']],
+            array_filter($this->refunds, fn (array $refund) => $refund['target'] === $target),
+        ));
+    }
+
+    public function lastId(): string
+    {
+        return (string) array_key_last($this->payments);
+    }
+}

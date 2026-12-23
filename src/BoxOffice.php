@@ -1,0 +1,354 @@
+<?php
+
+namespace Goldnead\Tickets;
+
+use Goldnead\StatamicPayments\Contracts\PaymentGateway;
+use Goldnead\StatamicPayments\Models\Payment;
+use Goldnead\StatamicPayments\Support\Checkout;
+use Goldnead\StatamicPayments\Support\ProviderUnavailable;
+use Goldnead\Tickets\Enums\OrderStatus;
+use Goldnead\Tickets\Enums\TicketStatus;
+use Goldnead\Tickets\Exceptions\OrderRefused;
+use Goldnead\Tickets\Exceptions\SoldOut;
+use Goldnead\Tickets\Jobs\SendNotice;
+use Goldnead\Tickets\Jobs\SendTickets;
+use Goldnead\Tickets\Models\Order;
+use Goldnead\Tickets\Models\Sale;
+use Goldnead\Tickets\Models\Ticket;
+use Goldnead\Tickets\Models\TicketType;
+use Goldnead\Tickets\Support\Quote;
+use Goldnead\Tickets\Support\Seats;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+use RuntimeException;
+use Throwable;
+
+/**
+ * Sells tickets: reserve, pay, hand out, or let go.
+ *
+ * The seats are taken before anybody is sent to a payment page and given back
+ * only when nobody can pay for them any more. Every step in between can be
+ * repeated without harm, because payment providers repeat themselves.
+ */
+class BoxOffice
+{
+    /** Prefix of a ticket type in the payment catalogue. */
+    public const HANDLE = 'ticket:';
+
+    /**
+     * What is being paid for right now, for the payment catalogue.
+     *
+     * Filled only while {@see self::pay()} runs. A ticket has no price outside
+     * of it, so no other checkout on the site can sell one past the seat count.
+     *
+     * @var array<string, array<string, mixed>>
+     */
+    private array $counter = [];
+
+    public function __construct(private Seats $seats) {}
+
+    /** @return array<string, mixed>|null */
+    public function priceOf(string $handle): ?array
+    {
+        return $this->counter[$handle] ?? null;
+    }
+
+    /**
+     * Reserves the seats and answers with the address to pay at. For a free
+     * order that is the page with the tickets.
+     *
+     * @param  string  $session  Whatever tells this browser from others.
+     *
+     * @throws OrderRefused
+     */
+    public function order(Quote $quote, string $name, string $email, string $session): string
+    {
+        return app('brand-context')->runFor(
+            $quote->sale->brand_id,
+            fn (): string => $this->pay($this->reserve($quote, $name, $email, hash('sha256', $session)), $quote),
+        );
+    }
+
+    private function reserve(Quote $quote, string $name, string $email, string $buyerKey): Order
+    {
+        $sale = $quote->sale;
+        $openKey = hash('sha256', json_encode([
+            $buyerKey, $sale->id, $quote->query(), $quote->totalCent, mb_strtolower($email), $name,
+        ], JSON_THROW_ON_ERROR));
+
+        // One open order per browser and date. Without this, going back and
+        // choosing again would hold twice the seats.
+        foreach ($sale->orders()->where('status', OrderStatus::Held->value)->where('buyer_key', $buyerKey)->get() as $earlier) {
+            if ($earlier->open_key === $openKey) {
+                return $earlier;
+            }
+
+            if (! $this->close($earlier)) {
+                throw OrderRefused::earlier('still_open', $earlier);
+            }
+
+            if ($earlier->refresh()->status === OrderStatus::Paid) {
+                throw OrderRefused::earlier('already_paid', $earlier);
+            }
+        }
+
+        try {
+            return DB::transaction(function () use ($quote, $sale, $name, $email, $buyerKey, $openKey): Order {
+                $this->seats->take($sale->id, $quote->quantities());
+
+                $order = Order::create([
+                    'sale_id' => $sale->id,
+                    'status' => OrderStatus::Held,
+                    'open_key' => $openKey,
+                    'buyer_key' => $buyerKey,
+                    'name' => $name,
+                    'email' => $email,
+                    'locale' => app()->getLocale(),
+                    'total_cent' => $quote->totalCent,
+                    'currency' => Quote::currency(),
+                    'expires_at' => Order::now()->addMinutes(max(1, (int) config('tickets.hold_minutes', 15))),
+                ]);
+
+                foreach ($quote->lines as $line) {
+                    for ($i = 0; $i < $line['quantity']; $i++) {
+                        Ticket::create([
+                            'order_id' => $order->id,
+                            'sale_id' => $sale->id,
+                            'type_id' => $line['type']->id,
+                            'status' => TicketStatus::Held,
+                            'price_cent' => $line['type']->price_cent,
+                        ]);
+                    }
+                }
+
+                return $order;
+            }, 3);
+        } catch (SoldOut) {
+            throw OrderRefused::because('just_gone');
+        } catch (UniqueConstraintViolationException $e) {
+            // The same click twice. The other request was faster, its order is
+            // the order; the seats of this one went back with the rollback.
+            return Order::query()->where('open_key', $openKey)->first() ?? throw $e;
+        }
+    }
+
+    private function pay(Order $order, Quote $quote): string
+    {
+        $url = $order->payment()?->meta['checkout_url'] ?? null;
+
+        if (is_string($url) && $url !== '') {
+            return $url;
+        }
+
+        $gateway = $quote->sale->seller->gateway();
+
+        if ($quote->totalCent > 0 && $gateway === null) {
+            $this->release($order);
+
+            throw OrderRefused::because('closed');
+        }
+
+        $products = [];
+
+        foreach ($quote->lines as $line) {
+            $handle = self::HANDLE.$line['type']->uuid;
+            $products[$handle] = $line['quantity'];
+            $this->counter[$handle] = [
+                'name' => Str::limit($line['type']->name.', '.$quote->sale->title(), 180),
+                'amount_cent' => $line['type']->price_cent,
+                'currency' => Quote::currency(),
+                'digital' => false,
+            ];
+        }
+
+        try {
+            $checkout = app()->makeWith(Checkout::class, ['gateway' => $gateway ?? app(PaymentGateway::class)]);
+            $result = $checkout->start(
+                $products,
+                ['email' => $order->email, 'name' => $order->name],
+                $order->url(),
+                details: ['meta' => ['ticket_order' => $order->uuid]],
+                cancelUrl: $quote->sale->url(['t' => $quote->query()]),
+            );
+        } catch (Throwable $e) {
+            // Nobody has an address to pay at, so nobody will.
+            $this->release($order);
+
+            throw $e;
+        } finally {
+            $this->counter = [];
+        }
+
+        if ($result === null) {
+            $this->release($order);
+
+            throw new OrderRefused($checkout->refusal() ?? __('tickets::public.refused.checkout'));
+        }
+
+        Order::query()->whereKey($order->id)->whereNull('payment_id')->update(['payment_id' => $result->payment->getKey()]);
+
+        return $result->checkoutUrl;
+    }
+
+    /**
+     * The money is there: the tickets become valid and go out by e-mail.
+     *
+     * Runs for every notice of the same payment and acts on the first.
+     */
+    public function confirm(Payment $payment): void
+    {
+        $uuid = $payment->meta['ticket_order'] ?? null;
+
+        if (! is_string($uuid)) {
+            return;
+        }
+
+        [$order, $isNew] = DB::transaction(function () use ($uuid, $payment): array {
+            $order = Order::query()->where('uuid', $uuid)->lockForUpdate()->first()
+                // Thrown, so that payments keeps the payment as not delivered
+                // and shows it, instead of taking money for nothing in silence.
+                ?? throw new RuntimeException("statamic-tickets: payment {$payment->getKey()} is for an order that does not exist: {$uuid}.");
+
+            if (in_array($order->status, [OrderStatus::Paid, OrderStatus::Overbooked], true)) {
+                return [$order, false];
+            }
+
+            // Later than the reservation. Maybe there is still room.
+            $seated = $order->status === OrderStatus::Held || $this->takeAgain($order);
+
+            if ($seated) {
+                $order->tickets()->whereIn('status', [TicketStatus::Held->value, TicketStatus::Released->value])
+                    ->update(['status' => TicketStatus::Valid->value]);
+            }
+
+            $order->forceFill([
+                'status' => $seated ? OrderStatus::Paid : OrderStatus::Overbooked,
+                'payment_id' => $payment->getKey(),
+                'paid_at' => Order::now(),
+                'open_key' => null,
+                'expires_at' => null,
+            ])->save();
+
+            return [$order, true];
+        }, 3);
+
+        if (! $isNew) {
+            if ((int) $order->payment_id !== (int) $payment->getKey()) {
+                Log::error('statamic-tickets: an order was paid twice. The second payment has to be refunded.', [
+                    'order' => $order->uuid, 'first_payment' => $order->payment_id, 'second_payment' => $payment->getKey(),
+                ]);
+            }
+
+            return;
+        }
+
+        // The sale is done. A mail server that is down must not undo it: the
+        // tickets are on the order page, and the Control Panel shows that the
+        // e-mail is missing.
+        try {
+            if ($order->status === OrderStatus::Paid) {
+                SendTickets::dispatch($order->id);
+            } else {
+                SendNotice::dispatch($order->id, 'overbooked');
+                SendNotice::dispatch($order->id, 'overbooked_seller', $order->sale->seller->email);
+            }
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
+    /** Puts the seats of an unpaid order back on sale. Once, however often it is called. */
+    public function release(Order $order): void
+    {
+        DB::transaction(function () use ($order): void {
+            $claimed = Order::query()->whereKey($order->id)->where('status', OrderStatus::Held->value)
+                ->update(['status' => OrderStatus::Released->value, 'open_key' => null, 'expires_at' => null]);
+
+            if ($claimed === 0) {
+                return;
+            }
+
+            $quantities = $this->count($order, TicketStatus::Held);
+            $order->tickets()->where('status', TicketStatus::Held->value)->update(['status' => TicketStatus::Released->value]);
+            $this->seats->give($order->sale_id, $quantities);
+        }, 3);
+
+        $order->refresh();
+    }
+
+    /**
+     * Ends an open order, if its payment lets go of it.
+     *
+     * The provider is asked first. Somebody who is typing in a card number
+     * right now keeps the seats.
+     *
+     * @return bool False while the order can still be paid.
+     */
+    public function close(Order $order): bool
+    {
+        $payment = $order->payment();
+
+        // Without an address nobody can pay.
+        if (is_string($payment?->meta['checkout_url'] ?? null)) {
+            try {
+                $closed = app(Checkout::class)->close($payment);
+            } catch (ProviderUnavailable) {
+                return false;
+            }
+
+            if (! $closed) {
+                // Paid in the meantime, or still open.
+                return $order->refresh()->status !== OrderStatus::Held;
+            }
+        }
+
+        $this->release($order);
+
+        return true;
+    }
+
+    /** Every minute: end the reservations whose time is up. Returns how many seats' orders ended. */
+    public function sweep(): int
+    {
+        $ended = 0;
+        $latest = max(1, (int) config('tickets.hold_max_hours', 24));
+
+        Order::query()->where('status', OrderStatus::Held->value)->where('expires_at', '<', Order::now())
+            ->eachById(function (Order $order) use (&$ended, $latest): void {
+                try {
+                    $overdue = $order->expires_at->copy()->addHours($latest)->isPast();
+
+                    if ($this->close($order)) {
+                        $ended++;
+                    } elseif ($overdue) {
+                        $this->release($order);
+                        $ended++;
+                    }
+                } catch (Throwable $e) {
+                    // One order that fails must not keep the others waiting.
+                    report($e);
+                }
+            });
+
+        return $ended;
+    }
+
+    private function takeAgain(Order $order): bool
+    {
+        try {
+            $this->seats->take($order->sale_id, $this->count($order, TicketStatus::Released));
+
+            return true;
+        } catch (SoldOut) {
+            return false;
+        }
+    }
+
+    /** @return array<int, int> type id => number */
+    private function count(Order $order, TicketStatus $status): array
+    {
+        return $order->tickets()->where('status', $status->value)->lockForUpdate()->get()->countBy('type_id')->all();
+    }
+}
