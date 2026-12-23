@@ -27,7 +27,7 @@ ticketing platform in between and no fee per ticket, apart from what your paymen
 | PHP | 8.2+ |
 | Laravel | 12.40+ or 13 |
 | Statamic | 6.0+ |
-| Database | MySQL 8, MariaDB or PostgreSQL. SQLite works for small sites. |
+| Database | MySQL 8 or PostgreSQL. SQLite works for small sites. MariaDB is not tested. |
 | Packages | [`statamic-events`](https://github.com/goldnead/statamic-events) for the dates, [`statamic-payments`](https://github.com/goldnead/statamic-payments) for the money, [`statamic-brand-context`](https://github.com/goldnead/statamic-brand-context) for the sender. Composer installs all three. |
 
 Two things have to run on the server:
@@ -204,5 +204,5 @@ npm run build                                  # Control Panel and check-in scri
 
 ## Licence
 
-Commercial. See [LICENSE.md](LICENSE.md). The check-in page contains
+Proprietary. See [LICENSE.md](LICENSE.md). The check-in page contains
 [jsQR](https://github.com/cozmo/jsQR) under the Apache License 2.0.

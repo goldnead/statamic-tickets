@@ -25,7 +25,7 @@
         "php": "^8.2",
         "bacon/bacon-qr-code": "^3.0",
         "goldnead/statamic-brand-context": "^1.27",
-        "goldnead/statamic-events": "^2.9",
+        "goldnead/statamic-events": "^2.9.3",
         "goldnead/statamic-payments": "^1.36",
         "laravel/framework": "^12.40|^13.0",
         "statamic/cms": "^6.0"
