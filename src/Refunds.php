@@ -5,6 +5,7 @@ namespace Goldnead\Tickets;
 use Goldnead\StatamicPayments\Contracts\RefundGateway;
 use Goldnead\StatamicPayments\Contracts\RefundHistory;
 use Goldnead\StatamicPayments\Models\Payment;
+use Goldnead\StatamicPayments\Support\Brands;
 use Goldnead\StatamicPayments\Support\Gateways;
 use Goldnead\StatamicPayments\Support\RefundRequests;
 use Goldnead\StatamicPayments\Support\Refunds as Bookings;
@@ -202,9 +203,23 @@ class Refunds
             ? $order->tickets()->pluck('id')->all()
             : $this->ticketsFor($order, $this->perType($order, $payment, $lines));
 
-        $order->tickets()->whereKey($ids)->where('cancel_reason', self::CAME_BACK)->update(['cancel_reason' => 'refunded']);
+        $paidOut = $order->tickets()->whereKey($ids)->where('cancel_reason', self::CAME_BACK)->update(['cancel_reason' => 'refunded']);
         $this->void($order, $ids, 'refunded');
-        $this->settle($order, 'refund_failed', self::CAME_BACK);
+        // An amount without a ticket that came back is on no ticket. Only a
+        // person knows when that one is dealt with.
+        $this->settle($order, 'refund_failed', $paidOut > 0 ? self::CAME_BACK : '');
+    }
+
+    /** Somebody has dealt with the problem by hand. */
+    public function done(Order $order): void
+    {
+        if ($order->problem === self::CAME_BACK) {
+            // Paid some other way. Not "refunded": the next refund of the
+            // payment is for another ticket and must not find this one counted.
+            $order->tickets()->where('cancel_reason', self::CAME_BACK)->update(['cancel_reason' => 'cancelled']);
+        }
+
+        $this->settle($order, (string) $order->problem);
     }
 
     /**
@@ -383,13 +398,17 @@ class Refunds
                 $history = $gateway->refundsFor($gateway->refundTarget((string) $payment->provider_id), true);
                 $bookings = app(Bookings::class);
 
-                foreach ($history as $refund) {
-                    match (true) {
-                        $refund['failed'] ?? false => $bookings->releaseFailed($payment, $refund),
-                        $refund['pending'] ?? false => null,
-                        default => $bookings->fromProvider($payment, $refund),
-                    };
-                }
+                // Under the brand of the payment, like a notice from the provider:
+                // others on this site listen as well.
+                Brands::runFor((int) $payment->brand_id, function () use ($history, $bookings, $payment): void {
+                    foreach ($history as $refund) {
+                        match (true) {
+                            $refund['failed'] ?? false => $bookings->releaseFailed($payment, $refund),
+                            $refund['pending'] ?? false => null,
+                            default => $bookings->fromProvider($payment, $refund),
+                        };
+                    }
+                });
 
                 // The provider never heard of it, so no money has moved. Payments
                 // drops such a request as well, but only when somebody tries again.
@@ -413,8 +432,14 @@ class Refunds
      */
     private function settle(Order $order, string ...$problems): void
     {
-        if (in_array($order->problem, $problems, true)) {
-            $order->flag($order->tickets()->where('cancel_reason', self::CAME_BACK)->exists() ? self::CAME_BACK : null);
+        if (! in_array($order->problem, $problems, true)) {
+            return;
+        }
+
+        $order->flag(null);
+
+        if ($order->tickets()->where('cancel_reason', self::CAME_BACK)->exists()) {
+            $order->flag(self::CAME_BACK);
         }
     }
 

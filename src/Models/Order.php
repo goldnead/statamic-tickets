@@ -37,6 +37,9 @@ use Illuminate\Support\Str;
  */
 class Order extends Model
 {
+    /** What can be wrong with an order, from bad to worse. */
+    private const PROBLEMS = ['not_told', 'refund_failed', 'refund_came_back', 'paid_twice'];
+
     protected $table = 'ticket_orders';
 
     protected $casts = [
@@ -82,14 +85,14 @@ class Order extends Model
      * Says in the Control Panel that somebody has to look: a key of `cp.problem`.
      * Null when it is done.
      *
-     * There is room for one. Money in the wrong hands stays, whatever else goes
-     * wrong; a refund that failed can be seen and tried again.
+     * There is room for one, and the worse one has it.
      */
     public function flag(?string $problem): void
     {
+        $worse = array_slice(self::PROBLEMS, 1 + (int) array_search($problem, self::PROBLEMS, true));
+
         self::query()->whereKey($this->id)
-            ->when($problem === 'not_told', fn ($query) => $query->whereNull('problem'))
-            ->when($problem === 'refund_failed', fn ($query) => $query->where(fn ($query) => $query->whereNull('problem')->orWhere('problem', 'not_told')))
+            ->when($problem !== null, fn ($query) => $query->where(fn ($query) => $query->whereNull('problem')->orWhereNotIn('problem', $worse)))
             ->update(['problem' => $problem]);
 
         $this->refresh();

@@ -3,6 +3,7 @@
 namespace Goldnead\Tickets\Actions;
 
 use Goldnead\Tickets\Models\Order;
+use Goldnead\Tickets\Refunds;
 use Statamic\Actions\Action;
 
 /** Takes the red mark off an order once somebody has dealt with it by hand. */
@@ -39,7 +40,7 @@ class SettleProblem extends Action
 
     public function run($items, $values)
     {
-        $items->each(fn (Order $order) => $order->flag(null));
+        $items->each(fn (Order $order) => app(Refunds::class)->done($order));
 
         return __('tickets::cp.action.settled');
     }

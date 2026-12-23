@@ -259,8 +259,38 @@ it('keeps tickets and money together after one refund came back', function () {
         ->and($sale->fresh()->taken)->toBe(1);
 });
 
-it('does not hide a double payment behind a refund that failed', function () {
-    $order = $this->paidOrder($this->sale(), [1]);
+it('counts right after somebody has paid a refund that came back by hand', function () {
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [3]);
+    [$back, $next, $last] = $order->tickets->all();
+    app(Refunds::class)->cancel($order, [$back->id]);
+    $this->provider->settleRefund(failed: true);
+    app(PaymentRefunds::class)->releaseFailed($order->payment(), $this->provider->refunds[0]);
+
+    app(Refunds::class)->done($order->fresh());
+    expect($order->fresh()->problem)->toBeNull();
+
+    // The next refund is for another ticket.
+    $requests = app(RefundRequests::class);
+    $payment = $order->payment();
+    $requests->confirm($payment, $requests->preview($payment, [['payment_item_id' => $payment->items[0]->id, 'quantity' => 1]])['token']);
+    expect($order->validTickets()->pluck('id')->all())->toBe([$next->id])->and($sale->fresh()->taken)->toBe(1);
+});
+
+it('remembers a goodwill refund that came back until somebody has dealt with it', function () {
+    $order = $this->paidOrder($this->sale(), [2]);
+    $bookings = app(PaymentRefunds::class);
+    $bookings->record($order->payment(), 500, 're_one');
+    $bookings->record($order->payment(), 300, 're_two');
+    $bookings->releaseFailed($order->payment(), ['id' => 're_one', 'amount' => 500]);
+    expect($order->fresh()->problem)->toBe('refund_came_back')->and($order->validTickets()->count())->toBe(2);
+
+    $bookings->record($order->payment(), 200, 're_three');
+    expect($order->fresh()->problem)->toBe('refund_came_back');
+});
+
+it('does not hide a double payment behind other problems', function () {
+    $order = $this->paidOrder($this->sale(), [2]);
     $order->flag('paid_twice');
     $this->provider->refundFails = 'rejected';
     rescue(fn () => app(Refunds::class)->cancel($order), report: false);
@@ -269,6 +299,13 @@ it('does not hide a double payment behind a refund that failed', function () {
     $this->provider->refundFails = null;
     app(Refunds::class)->cancel($order->fresh());
     expect($order->fresh()->problem)->toBe('paid_twice');
+
+    app(PaymentRefunds::class)->releaseFailed($order->payment(), $this->provider->refunds[0]);
+    expect($order->fresh()->problem)->toBe('paid_twice');
+
+    // The one problem is dealt with, so the other one comes up.
+    app(Refunds::class)->done($order->fresh());
+    expect($order->fresh()->problem)->toBe('refund_came_back');
 });
 
 it('cancels the free ticket that was chosen, and no other', function (bool $later) {
