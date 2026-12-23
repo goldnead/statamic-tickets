@@ -1,0 +1,183 @@
+<!-- statamic:hide -->
+
+# Statamic Tickets
+
+> Sell tickets for your own events on your own site, send them by e-mail, and check guests in with a phone.
+
+<!-- /statamic:hide -->
+
+You enter how many seats there are and what they cost. Guests order and pay on your site and get
+their tickets by e-mail. At the door somebody opens a link on a phone and scans. There is no
+ticketing platform in between and no fee per ticket, apart from what your payment provider takes.
+
+- **No seat is sold twice.** The seat count is one conditional update in the database, not a check
+  followed by a sale. The test suite lets 30 buyers go for 10 seats at the same moment, on MySQL and
+  on PostgreSQL.
+- **Seats are held while somebody pays** and go back on sale only when that payment can no longer
+  arrive.
+- **Every ticket opens the door once,** even with two phones at two doors.
+- **Refunds** for one ticket, one order or everybody. The money goes back, the ticket stops working
+  and the seat is free again.
+- **When a date moves or is cancelled,** everybody with a ticket gets an e-mail.
+
+## Requirements
+
+| | |
+|---|---|
+| PHP | 8.2+ |
+| Laravel | 12.40+ or 13 |
+| Statamic | 6.0+ |
+| Database | MySQL 8, MariaDB or PostgreSQL. SQLite works for small sites. |
+| Packages | [`statamic-events`](https://github.com/goldnead/statamic-events) for the dates, [`statamic-payments`](https://github.com/goldnead/statamic-payments) for the money, [`statamic-brand-context`](https://github.com/goldnead/statamic-brand-context) for the sender. Composer installs all three. |
+
+Two things have to run on the server:
+
+- **The scheduler** (`php artisan schedule:run` every minute). It puts unpaid seats back on sale.
+- **A queue worker**, unless your queue is `sync`. It sends the e-mails and the refunds.
+
+## Installation
+
+```bash
+composer require goldnead/statamic-tickets
+php artisan migrate
+```
+
+Then set up your payment provider as described in `statamic-payments`. Free tickets need none.
+
+## The first sale
+
+1. **Content → Events:** create the event and its date, if they do not exist yet.
+2. **Content → Tickets → Sellers:** enter who sells. Name, address and e-mail address appear on the
+   order page and in the e-mails. Turn on "The payment account of this site belongs to this seller"
+   if the account in `statamic-payments` is theirs.
+3. **Content → Tickets → Create sale:** choose the date, enter the seats and the ticket types.
+
+The sale's screen shows two links. One is the order page for your guests. It is also written to the
+date as its ticket link, so every place that already prints that link leads to the sale. The other
+is the check-in link for the people at the door.
+
+### At the door
+
+Send the check-in link to whoever stands there. It needs no app and no login. Guests are found by
+camera or by name. The link works until a day after the date. If it reaches the wrong person, create
+a new one on the sale's screen and the old one stops working.
+
+The phone needs a network connection. For a hall without one, print the guest list beforehand
+(**⋯ → Guest list as CSV**).
+
+### Sellers and money
+
+A site can sell for more than one organiser. Each sale belongs to a seller, and a seller without a
+payment account can only offer free tickets. Their money never goes to the site's account instead.
+
+At the moment there is one account per site, the one in `statamic-payments`. Accounts of their own
+for each seller are not part of this version.
+
+## On your site
+
+```antlers
+{{ events:upcoming }}
+    <h3>{{ event:title }}, {{ starts_at format="d.m.Y H:i" }}</h3>
+
+    {{ tickets :occurrence="id" }}
+        {{ if on_sale && ! sold_out }}
+            <a href="{{ url }}">Tickets</a>, {{ free }} seats left
+        {{ elseif sold_out }}
+            Sold out
+        {{ /if }}
+    {{ /tickets }}
+{{ /events:upcoming }}
+```
+
+| Variable | |
+|---|---|
+| `url` | the order page |
+| `on_sale`, `sold_out` | whether anybody can buy right now, and whether everything is gone |
+| `free`, `capacity` | seats |
+| `seller` | the seller's name |
+| `types` | a list with `name`, `description`, `price`, `price_cent`, `on_sale`, `free`, `sold_out` |
+| `no_results` | true when the date has no sale |
+
+On a statically cached page the numbers are those of the moment it was cached. Put
+`{{ nocache }}` around the tag to keep them fresh. The order page itself is never cached.
+
+**The look.** The order pages come in a plain layout. Set `layout` to use your own, for example
+`'layout' => 'layout'`. The page arrives there as `template_content`. To change the pages
+themselves, publish the views:
+
+```bash
+php artisan vendor:publish --tag=tickets-views
+php artisan vendor:publish --tag=tickets-config
+php artisan vendor:publish --tag=tickets-translations
+```
+
+## Settings
+
+The keys marked with * can be changed in the Control Panel under **Tickets → Settings**.
+
+| Key in `config/tickets.php` | Default | |
+|---|---|---|
+| `route_prefix` | `tickets` | First part of the public addresses. E-mails already sent link there, so change it before the first sale. |
+| `layout` | `null` | Your own layout around the order pages. |
+| `hold_minutes` * | `15` | How long seats are held while somebody pays. |
+| `hold_max_hours` * | `24` | Some payments cannot be closed, a bank transfer for example. Their seats go back on sale after this time. |
+| `max_per_order` * | `10` | Tickets per order, unless the sale has its own number. |
+| `retention_days` * | `90` | Names and e-mail addresses are removed from orders this many days after the date. `0` keeps them. |
+| `terms_url` *, `privacy_url` * | `null` | Linked above the order button. |
+| `cp.per_page` | `50` | Orders per page in the Control Panel. |
+
+### Overbooked orders
+
+If a payment arrives after its seats went back on sale, the buyer still gets seats if there are any.
+If there are none, the order is marked "overbooked, please refund", the buyer and the seller each
+get an e-mail, and you refund it with one click. Nobody gets a ticket without a seat.
+
+## Permissions
+
+| Permission | |
+|---|---|
+| `view tickets` | see sales and orders, download the guest list |
+| `manage tickets` | create and change sales and sellers, send tickets again, see the check-in link |
+| `refund tickets` | cancel tickets and send money back |
+| `manage tickets settings` | the settings screen |
+
+## Personal data
+
+An order holds a name and an e-mail address, and `tickets:forget` removes both after
+`retention_days`. With [`statamic-accounts`](https://github.com/goldnead/statamic-accounts)
+installed, a person's orders are part of their data export and of the deletion of their account.
+Payment data is kept by `statamic-payments` under its own rules.
+
+## Commands
+
+| | |
+|---|---|
+| `php please tickets:release` | ends reservations whose time is up; runs every minute |
+| `php please tickets:forget` | removes names from past orders; runs daily |
+
+## Limits
+
+- Seats are counted, not numbered. There is no seating plan.
+- One sale per date, one currency per site.
+- Check-in needs a network connection.
+- Invoices are not part of this package.
+
+## Uninstalling
+
+Download the guest lists you want to keep. Then `composer remove goldnead/statamic-tickets` and drop
+the tables `event_tickets`, `ticket_orders`, `ticket_types`, `ticket_sales` and `ticket_sellers`, in
+this order. Events and payments stay as they are.
+
+## Development
+
+```bash
+composer test                                  # SQLite, without the tests for simultaneous buyers
+vendor/bin/pest -c phpunit.mysql.xml           # everything, on MySQL (see the comment in the file)
+composer lint && composer analyse
+npm run build                                  # Control Panel and check-in script
+```
+
+## Licence
+
+Commercial. See [LICENSE.md](LICENSE.md). The check-in page contains
+[jsQR](https://github.com/cozmo/jsQR) under the Apache License 2.0.

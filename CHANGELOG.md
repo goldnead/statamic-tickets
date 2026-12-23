@@ -1,0 +1,23 @@
+# Changelog
+
+All notable changes to `goldnead/statamic-tickets` are documented here.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this package adheres
+to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Tag names, tag parameters, config keys,
+permissions and published views are part of the public API from the first release.
+
+## [Unreleased]
+
+### Added
+
+- Ticket sales for the dates of `goldnead/statamic-events`: a number of seats, ticket types with
+  prices, quotas and sale periods, and free tickets.
+- An order page, payment through `goldnead/statamic-payments`, and tickets by e-mail with one code each.
+- Seats that cannot be oversold, tested with simultaneous buyers on MySQL and PostgreSQL.
+- Check-in in the browser of a phone, by camera or by name. Every ticket works once.
+- Refunds for single tickets, whole orders and everybody at a cancelled date.
+- E-mails to ticket holders when a date is moved or cancelled.
+- Sellers: every sale names who sells and whose money it is.
+- A guest list as CSV, and the removal of names from past orders.
+- The `{{ tickets }}` tag.
+- German and English.
