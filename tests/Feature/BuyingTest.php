@@ -1,6 +1,7 @@
 <?php
 
 use Goldnead\StatamicPayments\Models\Payment;
+use Goldnead\StatamicPayments\Support\Catalogue;
 use Goldnead\Tickets\Enums\OrderStatus;
 use Goldnead\Tickets\Enums\TicketStatus;
 use Goldnead\Tickets\Exceptions\OrderRefused;
@@ -246,5 +247,5 @@ it('keeps the sale when the e-mail cannot be sent', function () {
 it('sells a ticket at no other till of the site', function () {
     $sale = $this->sale();
 
-    expect(app(Goldnead\StatamicPayments\Support\Catalogue::class)->find('ticket:'.$sale->types[0]->uuid))->toBeNull();
+    expect(app(Catalogue::class)->find('ticket:'.$sale->types[0]->uuid))->toBeNull();
 });

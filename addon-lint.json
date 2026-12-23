@@ -1,0 +1,21 @@
+{
+    "severity": {
+        "code.cp-index-setup-guard": "minor"
+    },
+
+    "_rationale": {
+        "code.cp-index-setup-guard": [
+            "Both listings call Goldnead\\Events\\Support\\Setup::guard() before their first query. It",
+            "checks the tables, writes the missing ones to the log and renders a page that says what to",
+            "do. The class belongs to goldnead/statamic-events, a hard requirement, and the rule reads",
+            "only this repository, so it cannot see that the guard logs. Copying the class here to",
+            "please the rule would be the worse code."
+        ],
+
+        "release.versioning": [
+            "Not suppressed. The repository is untagged on purpose: publishing is Adrian's decision."
+        ]
+    },
+
+    "disable": []
+}

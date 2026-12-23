@@ -1,0 +1,114 @@
+<?php
+
+use Goldnead\StatamicPayments\Models\Payment;
+use Goldnead\Tickets\Enums\OrderStatus;
+use Goldnead\Tickets\Integrations\PersonalData;
+use Goldnead\Tickets\Mail\Notice;
+use Goldnead\Tickets\Models\Order;
+use Goldnead\Tickets\Models\Sale;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Validation\ValidationException;
+use Statamic\Facades\Antlers;
+use Statamic\Facades\User;
+
+it('tells everybody with a ticket when the date is called off', function () {
+    Mail::fake();
+    $sale = $this->sale();
+    $paid = $this->paidOrder($sale, [1]);
+    $this->order($sale, [1], 'browser-2');
+    $open = $this->lastOrder();
+
+    $sale->occurrence->cancel();
+
+    Mail::assertSent(Notice::class, 1);
+    Mail::assertSent(Notice::class, fn (Notice $mail) => $mail->kind === 'called_off' && $mail->order->is($paid));
+
+    // Nobody can pay for it any more, and nothing is refunded by itself.
+    $this->travel(1)->minutes();
+    $this->artisan('tickets:release');
+    expect($open->fresh()->status)->toBe(OrderStatus::Released)->and($this->provider->refunds)->toBe([]);
+});
+
+it('tells somebody whose payment arrives after the date was called off', function () {
+    Mail::fake();
+    $sale = $this->sale();
+    $this->order($sale, [1]);
+    $sale->occurrence->cancel();
+    Mail::assertNothingSent();
+
+    $this->providerSays(Payment::STATUS_PAID);
+
+    Mail::assertSent(Notice::class, fn (Notice $mail) => $mail->kind === 'called_off');
+});
+
+it('tells everybody when the date moves, with the old time and the new one', function () {
+    Mail::fake();
+    $sale = $this->sale();
+    $this->paidOrder($sale, [1]);
+    $before = $sale->when();
+
+    $sale->occurrence->reschedule($sale->occurrence->starts_at->addWeek());
+
+    Mail::assertSent(Notice::class, function (Notice $mail) use ($sale, $before) {
+        $html = $mail->render();
+
+        return $mail->kind === 'moved' && str_contains($html, $before) && str_contains($html, $sale->fresh()->when());
+    });
+});
+
+it('does not let a date go that somebody has ordered for', function () {
+    $sale = $this->sale();
+    $this->order($sale, [1]);
+
+    expect(fn () => $sale->occurrence->delete())->toThrow(ValidationException::class)
+        ->and(fn () => $sale->occurrence->event->delete())->toThrow(ValidationException::class)
+        ->and(Sale::query()->count())->toBe(1);
+});
+
+it('lets a date go that nobody has ordered for', function () {
+    $sale = $this->sale();
+
+    $sale->occurrence->event->delete();
+
+    expect(Sale::query()->count())->toBe(0);
+});
+
+it('forgets the guests of past dates and keeps the numbers', function () {
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [2]);
+
+    $this->travelTo($sale->occurrence->starts_at->addDays(89));
+    $this->artisan('tickets:forget')->assertSuccessful();
+    expect($order->fresh()->name)->toBe('Gerda Gast');
+
+    $this->travel(2)->days();
+    $this->artisan('tickets:forget')->assertSuccessful();
+    expect($order->fresh()->only('name', 'email', 'buyer_key', 'total_cent'))
+        ->toBe(['name' => null, 'email' => null, 'buyer_key' => null, 'total_cent' => 3000]);
+    $this->get($order->url())->assertOk();
+});
+
+it('answers for one person and forgets one person', function () {
+    $sale = $this->sale();
+    $this->paidOrder($sale, [2]);
+    $this->order($sale, [1], 'browser-2', 'other@example.test');
+    $user = User::make()->email('Gast@Example.test');
+    $data = new PersonalData;
+
+    expect($data->available())->toBeTrue()
+        ->and($data->collect($user)['orders'])->toHaveCount(1)
+        ->and($data->collect($user)['orders'][0])->toMatchArray(['name' => 'Gerda Gast', 'event' => 'Winterkonzert', 'status' => 'paid'])
+        ->and($data->erase($user)->anonymized)->toBe(['orders' => 1])
+        ->and($data->collect($user)['orders'])->toBe([])
+        ->and(Order::query()->whereNotNull('email')->pluck('email')->all())->toBe(['other@example.test'])
+        ->and($sale->tickets()->where('status', 'valid')->count())->toBe(2);
+});
+
+it('shows a sale in a template', function () {
+    $sale = $this->sale();
+    $template = '{{ tickets :occurrence="id" }}{{ if no_results }}none{{ else }}{{ free }} {{ url }} {{ types }}[{{ name }} {{ price }}]{{ /types }}{{ /if }}{{ /tickets }}';
+    $render = fn (string $id) => (string) Antlers::parse($template, ['id' => $id], true);
+
+    expect($render($sale->occurrence->uuid))->toContain('100 '.$sale->url(), '[Normalpreis', '[Ermäßigt')
+        ->and($render('nonsense'))->toBe('none');
+});

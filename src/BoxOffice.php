@@ -15,7 +15,6 @@ use Goldnead\Tickets\Jobs\SendTickets;
 use Goldnead\Tickets\Models\Order;
 use Goldnead\Tickets\Models\Sale;
 use Goldnead\Tickets\Models\Ticket;
-use Goldnead\Tickets\Models\TicketType;
 use Goldnead\Tickets\Support\Quote;
 use Goldnead\Tickets\Support\Seats;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -211,7 +210,7 @@ class BoxOffice
                 // and shows it, instead of taking money for nothing in silence.
                 ?? throw new RuntimeException("statamic-tickets: payment {$payment->getKey()} is for an order that does not exist: {$uuid}.");
 
-            if (in_array($order->status, [OrderStatus::Paid, OrderStatus::Overbooked], true)) {
+            if (in_array($order->status, [OrderStatus::Paid, OrderStatus::Overbooked, OrderStatus::Refunded], true)) {
                 return [$order, false];
             }
 
@@ -250,6 +249,12 @@ class BoxOffice
         try {
             if ($order->status === OrderStatus::Paid) {
                 SendTickets::dispatch($order->id);
+
+                // Paid while the concert was being called off. Everybody else
+                // with a ticket has been told already.
+                if ($order->sale->occurrence->isCancelled()) {
+                    SendNotice::dispatch($order->id, 'called_off');
+                }
             } else {
                 SendNotice::dispatch($order->id, 'overbooked');
                 SendNotice::dispatch($order->id, 'overbooked_seller', $order->sale->seller->email);

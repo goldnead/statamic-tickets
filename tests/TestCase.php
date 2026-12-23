@@ -82,6 +82,8 @@ abstract class TestCase extends AddonTestCase
         // look like a correct one.
         $app['config']->set('app.timezone', 'America/Chicago');
         $app['config']->set('statamic.system.multisite', false);
+        // More than one user, for the permissions.
+        $app['config']->set('statamic.editions.pro', true);
         $app['config']->set('queue.default', 'sync');
         $app['config']->set('mail.default', 'array');
         $app['config']->set('auth.providers.users.driver', 'statamic');

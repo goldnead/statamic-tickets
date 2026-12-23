@@ -66,8 +66,9 @@ class Door
     {
         $term = trim($term);
 
-        // Two letters at least, so the link cannot be used to page through everybody.
-        if (mb_strlen($term) < 2) {
+        // Two letters at least, so the link cannot be used to page through
+        // everybody. What SQL reads as "anything" is not a letter.
+        if (mb_strlen(str_replace(['\\', '%', '_', ' '], '', $term)) < 2) {
             return [];
         }
 

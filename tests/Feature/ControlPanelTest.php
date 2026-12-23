@@ -1,0 +1,224 @@
+<?php
+
+use Goldnead\BrandContext\Models\Brand;
+use Goldnead\Tickets\Enums\OrderStatus;
+use Goldnead\Tickets\Mail\TicketsMail;
+use Goldnead\Tickets\Models\Sale;
+use Goldnead\Tickets\Models\Seller;
+use Illuminate\Support\Facades\Mail;
+
+/** What the form sends. */
+function saleForm(array $change = [], array $type = []): array
+{
+    return $change + [
+        'capacity' => 80, 'is_open' => true, 'max_per_order' => null, 'note' => null,
+        'types' => [$type + ['_id' => 'row-1', 'name' => 'Normalpreis', 'price' => '12,50', 'quota' => null, 'description' => null,
+            'available_from' => null, 'available_until' => null, 'is_active' => true]],
+    ];
+}
+
+it('creates a sale and puts its link on the date', function () {
+    $this->signIn();
+    $date = $this->date();
+    $seller = $this->seller();
+
+    $this->postJson(cp_route('tickets.store'), saleForm(['occurrence_id' => $date->id, 'seller_id' => $seller->id]))->assertOk();
+
+    $sale = Sale::query()->firstOrFail();
+    expect($sale->capacity)->toBe(80)->and($sale->types[0]->price_cent)->toBe(1250)->and($date->fresh()->tickets_url)->toBe($sale->url());
+
+    foreach (['index', 'create'] as $page) {
+        $this->get(cp_route('tickets.'.$page))->assertOk();
+    }
+    foreach (['show', 'edit'] as $page) {
+        $this->get(cp_route('tickets.'.$page, ['ticketSale' => $sale->id]))->assertOk();
+    }
+});
+
+it('refuses a sale that cannot work', function (array $change, array $type, string $field) {
+    $this->signIn();
+    $form = saleForm($change + ['occurrence_id' => $this->date()->id, 'seller_id' => $this->seller()->id], $type);
+
+    $this->postJson(cp_route('tickets.store'), $form)->assertUnprocessable()->assertJsonValidationErrors($field);
+    expect(Sale::query()->count())->toBe(0);
+})->with([
+    'no seats' => [['capacity' => 0], [], 'capacity'],
+    'no types' => [['types' => []], [], 'types'],
+    'a price in words' => [[], ['price' => 'zehn'], 'types.0.price'],
+    'a negative price' => [[], ['price' => '-5'], 'types.0.price'],
+]);
+
+it('does not sell for a seller without an account', function () {
+    $this->signIn();
+    $form = saleForm(['occurrence_id' => $this->date()->id, 'seller_id' => $this->seller(['payout' => null])->id]);
+
+    $this->postJson(cp_route('tickets.store'), $form)->assertUnprocessable()->assertJsonValidationErrors('types');
+});
+
+it('does not go below what is sold', function () {
+    $this->signIn();
+    $sale = $this->sale();
+    $this->paidOrder($sale, [3]);
+    $row = ['id' => $sale->types[0]->uuid];
+    $save = fn (array $form) => $this->patchJson(cp_route('tickets.update', ['ticketSale' => $sale->id]), $form + ['seller_id' => $sale->seller_id]);
+
+    $save(saleForm(['capacity' => 2], $row))->assertUnprocessable()->assertJsonValidationErrors('capacity');
+    $save(saleForm([], $row + ['quota' => 2]))->assertUnprocessable()->assertJsonValidationErrors('types');
+    // Leaves out the type three people have bought.
+    $save(saleForm([], ['id' => $sale->types[1]->uuid]))->assertUnprocessable()->assertJsonValidationErrors('types');
+
+    $save(saleForm(['capacity' => 3], $row))->assertOk();
+    expect($sale->fresh()->taken)->toBe(3)->and($sale->types()->count())->toBe(1);
+});
+
+it('lists orders and says how much went back', function () {
+    $this->signIn();
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [1, 1]);
+    $list = fn (string $search = '') => $this->getJson(cp_route('tickets.show', ['ticketSale' => $sale->id, 'search' => $search]))->assertOk()->json('data');
+
+    $this->postJson(cp_route('tickets.orders.actions.run'), [
+        'action' => 'tickets_cancel', 'selections' => [$order->id], 'values' => ['tickets' => [$order->tickets[1]->id]], 'context' => [],
+    ])->assertOk();
+
+    expect($list())->toHaveCount(1)
+        ->and($list()[0]['refunded'])->toContain('9')->and($list()[0]['tickets'])->toBe('1 × Normalpreis')
+        ->and($list('gerda'))->toHaveCount(1)->and($list(strtolower($order->number())))->toHaveCount(1)->and($list('niemand'))->toBe([]);
+});
+
+it('sends the tickets again to a corrected address', function () {
+    $this->signIn();
+    $order = $this->paidOrder($this->sale(), [1]);
+    Mail::fake();
+
+    $this->postJson(cp_route('tickets.orders.actions.run'), [
+        'action' => 'tickets_resend', 'selections' => [$order->id], 'values' => ['email' => 'right@example.test'], 'context' => [],
+    ])->assertOk();
+
+    Mail::assertSent(TicketsMail::class, fn (TicketsMail $mail) => $mail->hasTo('right@example.test'));
+    expect($order->fresh()->email)->toBe('right@example.test');
+});
+
+it('refunds everybody, but only when the date is called off', function () {
+    $this->signIn();
+    $sale = $this->sale();
+    $this->paidOrder($sale, [2], 'browser-1');
+    $this->paidOrder($sale, [1], 'browser-2');
+    $refund = fn () => $this->post(cp_route('tickets.refund', ['ticketSale' => $sale->id]));
+
+    $refund()->assertConflict();
+    expect($this->provider->refunds)->toBe([]);
+
+    $sale->occurrence->cancel();
+    $refund()->assertRedirect();
+
+    expect(array_column($this->provider->refunds, 'amount'))->toBe([3000, 1500])->and($sale->fresh()->taken)->toBe(0);
+
+    // A second click finds nobody left.
+    $refund()->assertRedirect();
+    expect($this->provider->refunds)->toHaveCount(2);
+});
+
+it('writes a guest list no spreadsheet will run', function () {
+    $this->signIn();
+    $sale = $this->sale();
+    $this->paidOrder($sale, [1])->forceFill(['name' => '=HYPERLINK("x")'])->save();
+
+    $csv = $this->get(cp_route('tickets.guests', ['ticketSale' => $sale->id]))->assertOk()->streamedContent();
+
+    expect($csv)->toStartWith("\u{FEFF}")->toContain("'=HYPERLINK")->toContain('gast@example.test');
+});
+
+it('asks for the right permission', function () {
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [1]);
+    $show = cp_route('tickets.show', ['ticketSale' => $sale->id]);
+    $cancel = fn () => $this->postJson(cp_route('tickets.orders.actions.run'), [
+        'action' => 'tickets_cancel', 'selections' => [$order->id], 'values' => [], 'context' => [],
+    ]);
+
+    $this->signIn([]);
+    $this->getJson($show)->assertForbidden();
+
+    $this->signIn(['view tickets']);
+    $this->getJson($show)->assertOk();
+    // Whoever has the door link can check in, so it is not for every reader.
+    expect($this->get($show)->assertOk()->getContent())->not->toContain('tickets\/door')->not->toContain('tickets/door');
+    $this->getJson(cp_route('tickets.create'))->assertForbidden();
+    $this->getJson(cp_route('tickets.sellers.index'))->assertForbidden();
+    $this->postJson(cp_route('tickets.refund', ['ticketSale' => $sale->id]))->assertForbidden();
+    $cancel()->assertForbidden();
+
+    $this->signIn(['view tickets', 'manage tickets']);
+    $this->getJson(cp_route('tickets.create'))->assertOk();
+    $cancel()->assertForbidden();
+
+    expect($this->provider->refunds)->toBe([])->and($order->fresh()->status)->toBe(OrderStatus::Paid);
+});
+
+it('keeps the sales of two brands apart', function () {
+    $mine = $this->sale();
+    $brand = Brand::create(['handle' => 'other', 'name' => 'Other']);
+    config()->set('brand-context.multi_brand', true);
+    app('brand-context')->forget();
+    $theirs = app('brand-context')->runFor($brand, fn () => $this->sale());
+    $order = app('brand-context')->runFor($brand, fn () => $this->paidOrder($theirs, [1]));
+    $this->signIn();
+
+    expect($theirs->brand_id)->toBe($brand->id)->and($mine->brand_id)->not->toBe($brand->id);
+
+    app('brand-context')->runFor($mine->brand_id, function () use ($mine, $theirs, $order) {
+        expect(Sale::query()->pluck('id')->all())->toBe([$mine->id]);
+
+        foreach (['show', 'edit', 'guests'] as $page) {
+            $this->get(cp_route('tickets.'.$page, ['ticketSale' => $theirs->id]))->assertNotFound();
+        }
+
+        $this->post(cp_route('tickets.refund', ['ticketSale' => $theirs->id]))->assertNotFound();
+        $this->postJson(cp_route('tickets.orders.actions.run'), [
+            'action' => 'tickets_cancel', 'selections' => [$order->id], 'values' => [], 'context' => [],
+        ])->assertNotFound();
+        $this->get(cp_route('tickets.sellers.edit', ['ticketSeller' => $theirs->seller_id]))->assertNotFound();
+    });
+
+    expect($this->provider->refunds)->toBe([]);
+
+    // The guest does not know about brands.
+    $this->get($theirs->url())->assertOk();
+    $this->get($order->url())->assertOk();
+    $this->get($theirs->doorUrl())->assertOk();
+});
+
+it('keeps sellers who have sold something', function () {
+    $this->signIn();
+    $form = ['name' => 'Chor Nebenan', 'address' => 'Weg 1', 'email' => 'neben@example.test', 'phone' => null, 'tax_note' => null, 'uses_site_account' => false];
+
+    $this->postJson(cp_route('tickets.sellers.store'), $form)->assertOk();
+    $unused = Seller::query()->firstOrFail();
+    expect($unused->gateway())->toBeNull();
+    $this->get(cp_route('tickets.sellers.index'))->assertOk();
+    $this->get(cp_route('tickets.sellers.edit', ['ticketSeller' => $unused->id]))->assertOk();
+    $this->patchJson(cp_route('tickets.sellers.update', ['ticketSeller' => $unused->id]), ['uses_site_account' => true] + $form)->assertOk();
+    expect($unused->fresh()->gateway())->not->toBeNull();
+
+    $used = $this->sale()->seller;
+    $this->delete(cp_route('tickets.sellers.destroy', ['ticketSeller' => $used->id]))->assertConflict();
+    $this->delete(cp_route('tickets.sellers.destroy', ['ticketSeller' => $unused->id]))->assertRedirect();
+    expect(Seller::query()->pluck('id')->all())->toBe([$used->id]);
+});
+
+it('replaces the door link and deletes only a sale without orders', function () {
+    $this->signIn();
+    $sale = $this->sale();
+    $old = $sale->doorUrl();
+
+    $this->post(cp_route('tickets.door', ['ticketSale' => $sale->id]))->assertRedirect();
+    $this->get($old)->assertForbidden();
+
+    $this->order($sale, [1]);
+    $this->deleteJson(cp_route('tickets.destroy', ['ticketSale' => $sale->id]))->assertUnprocessable();
+
+    $empty = $this->sale();
+    $this->delete(cp_route('tickets.destroy', ['ticketSale' => $empty->id]))->assertRedirect();
+    expect(Sale::query()->pluck('id')->all())->toBe([$sale->id])->and($empty->occurrence->fresh()->tickets_url)->toBeNull();
+});

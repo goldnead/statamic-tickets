@@ -15,6 +15,9 @@ enum OrderStatus: string
     /** Money arrived after the seats were gone. Has to be refunded. */
     case Overbooked = 'overbooked';
 
+    /** Was overbooked, and the money has gone back. */
+    case Refunded = 'refunded';
+
     public function label(): string
     {
         return __('tickets::cp.order_status.'.$this->value);

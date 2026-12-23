@@ -141,7 +141,7 @@ class Refunds
 
         if ($isFull) {
             if ($order->status === OrderStatus::Overbooked) {
-                $order->forceFill(['status' => OrderStatus::Released])->save();
+                $order->forceFill(['status' => OrderStatus::Refunded])->save();
             }
 
             $this->void($order, $order->validTickets()->pluck('id')->all(), 'refunded');
@@ -161,7 +161,7 @@ class Refunds
         // notice can arrive twice and must not cancel a second ticket.
         $refunded = DB::table('payment_refunds')->where('payment_id', $payment->getKey())
             ->whereNull('reversed_at')->whereNotNull('lines')->pluck('lines')
-            ->flatMap(fn (string $json) => json_decode($json, true, flags: JSON_THROW_ON_ERROR))
+            ->flatMap(fn (string $json): array => (array) json_decode($json, true, flags: JSON_THROW_ON_ERROR))
             ->groupBy('payment_item_id')->map(fn (Collection $rows) => $rows->sum('quantity'));
 
         foreach ($refunded as $itemId => $quantity) {

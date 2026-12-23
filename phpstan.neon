@@ -1,0 +1,26 @@
+includes:
+    - vendor/larastan/larastan/extension.neon
+
+parameters:
+    # The level of the whole addon family, and no baseline.
+    level: 5
+
+    paths:
+        - src
+        - database
+        - config
+        - routes
+
+    configDirectories:
+        - config
+
+    treatPhpDocTypesAsCertain: false
+
+    ignoreErrors:
+        # The view namespace `tickets::` is registered while the addon boots,
+        # which the analysis does not do.
+        -
+            message: '#expects view-string\|null, string given#'
+            paths:
+                - src/Mail
+                - src/Support/Page.php
