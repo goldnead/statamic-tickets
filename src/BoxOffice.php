@@ -143,7 +143,10 @@ class BoxOffice
             return $url;
         }
 
-        $gateway = $quote->sale->seller->gateway();
+        // Read again: from the order on, a sale keeps its seller. The quote may
+        // be older than the last change.
+        $seller = $order->sale->seller;
+        $gateway = $seller->gateway();
 
         if ($quote->totalCent > 0 && $gateway === null) {
             $this->release($order);
@@ -172,9 +175,9 @@ class BoxOffice
                 $order->url(),
                 details: ['meta' => ['ticket_order' => $order->uuid] + ($gateway instanceof ConnectedMollie ? [
                     // Whose account it is, for as long as the payment exists.
-                    'ticket_seller' => $quote->sale->seller_id,
+                    'ticket_seller' => $seller->id,
                     // Not a sale of this site: statamic-invoices writes no invoice in its name.
-                    'sold_by' => $quote->sale->seller->name,
+                    'sold_by' => $seller->name,
                 ] : [])],
                 cancelUrl: $quote->sale->url(['t' => $quote->query()]),
             );

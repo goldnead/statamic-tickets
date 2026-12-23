@@ -1,6 +1,7 @@
 <?php
 
 use Goldnead\StatamicPayments\Models\Payment;
+use Goldnead\StatamicPayments\Support\ProviderUnavailable;
 use Goldnead\Tickets\BoxOffice;
 use Goldnead\Tickets\Enums\OrderStatus;
 use Goldnead\Tickets\Exceptions\MollieRefused;
@@ -12,6 +13,7 @@ use Goldnead\Tickets\MollieConnect;
 use Goldnead\Tickets\Refunds;
 use Goldnead\Tickets\Sales;
 use Goldnead\Tickets\Support\ConnectedMollie;
+use Goldnead\Tickets\Support\Quote;
 use Goldnead\Tickets\Tests\Fakes\FakeMollie;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -308,7 +310,46 @@ it('keeps the account as long as money is on its way, however long ago the date 
         $sale->occurrence->update(['starts_at' => now()->addDay()]);
         app(BoxOffice::class)->release($this->lastOrder());
     }],
+    'paid, and something went wrong before the tickets went out' => [function (Sale $sale) {
+        $sale->occurrence->update(['starts_at' => now()->addDay()]);
+        $this->lastOrder()->payment()->update(['status' => Payment::STATUS_PAID, 'paid_at' => now()]);
+    }],
 ]);
+
+it('lets go of the account after a year, when Mollie refunds nothing any more', function () {
+    $seller = ($this->choir)();
+    $sale = $this->sale(['seller_id' => $seller->id]);
+    $this->order($sale, [2]);
+    ($this->mollieSays)('paid');
+    // Everybody got their money at the door, and nobody noted it here.
+    $sale->occurrence->cancel();
+    $this->travel(367)->days();
+
+    app(MollieConnect::class)->disconnect($seller->fresh());
+
+    expect($seller->fresh()->accountState())->toBe('none');
+});
+
+it('takes no payment for an account that was disconnected a moment ago', function () {
+    $seller = ($this->choir)();
+    // As the request of a buyer has read it, with a key that still works.
+    $gateway = $seller->fresh()->gateway();
+    app(MollieConnect::class)->disconnect($seller);
+
+    expect(fn () => $gateway->createPayment(['amount' => ['currency' => 'EUR', 'value' => '15.00']]))->toThrow(ProviderUnavailable::class);
+    expect($this->mollie->payments)->toBe([]);
+});
+
+it('sells for whoever the sale belongs to when the seats are taken', function () {
+    $sale = $this->sale(['seller_id' => ($this->choir)()->id]);
+    $quote = Quote::for($sale->load('seller', 'types'), [$sale->types[0]->uuid => 1]);
+    Sale::query()->whereKey($sale->id)->update(['seller_id' => ($this->choir)('Nebenan')->id]);
+
+    app(BoxOffice::class)->order($quote, 'Gerda Gast', 'gast@example.test', 'browser-1');
+
+    expect($this->mollie->payments[$this->mollie->lastId()]['account'])->toBe('Nebenan')
+        ->and($this->lastOrder()->payment()->meta['sold_by'])->toBe('Chor Nebenan');
+});
 
 it('keeps the seller of a sale once somebody has ordered', function () {
     $mine = ($this->choir)();

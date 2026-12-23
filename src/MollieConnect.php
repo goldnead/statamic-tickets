@@ -102,35 +102,46 @@ class MollieConnect
         $keys = $this->keys($answer);
         $client = $this->client($keys['access_token']);
         $organization = $client->organizations->current();
-        $known = $seller->mollie['organization'] ?? null;
-
-        // The payments of the old account could neither be confirmed nor
-        // refunded with the keys of the new one.
-        if ($known !== null && $known !== (string) $organization->id && $this->isInUse($seller)) {
-            throw MollieRefused::because('other_account', ['name' => $seller->mollie['name']]);
-        }
-
-        $this->remember($seller, $keys + $this->look($client) + [
+        $account = $keys + $this->look($client) + [
             'organization' => (string) $organization->id,
             'name' => (string) $organization->name,
             'lost' => false,
-        ]);
+        ];
+
+        DB::transaction(function () use ($seller, $account): void {
+            $known = $this->hold($seller)->mollie;
+
+            // The payments of the old account could neither be confirmed nor
+            // refunded with the keys of the new one.
+            if ($known !== null && $known['organization'] !== $account['organization'] && $this->isInUse($seller)) {
+                throw MollieRefused::because('other_account', ['name' => $known['name']]);
+            }
+
+            $this->remember($seller, $account);
+        });
     }
 
     /** @throws MollieRefused */
     public function disconnect(Seller $seller): void
     {
-        if ($this->isInUse($seller)) {
-            throw MollieRefused::because('in_use');
-        }
+        $key = DB::transaction(function () use ($seller): ?string {
+            $current = $this->hold($seller);
 
-        $key = $seller->mollie['refresh_token'] ?? null;
+            if ($this->isInUse($seller)) {
+                throw MollieRefused::because('in_use');
+            }
+
+            $key = $current->mollie['refresh_token'] ?? null;
+            $current->update(['mollie' => null]);
+
+            return $key;
+        });
+
+        $seller->refresh();
 
         if ($key === null) {
             return;
         }
-
-        $seller->update(['mollie' => null]);
 
         // Ours is gone either way. Mollie forgetting it as well is a courtesy.
         try {
@@ -194,7 +205,7 @@ class MollieConnect
         // One at a time: two requests must not both ask for a new key and then
         // keep the older answer.
         $key = DB::transaction(function () use ($seller): ?string {
-            $current = Seller::query()->withoutGlobalScopes()->lockForUpdate()->findOrFail($seller->id);
+            $current = $this->hold($seller);
 
             if (! $this->isFresh($current)) {
                 if (! isset($current->mollie['refresh_token'])) {
@@ -262,11 +273,20 @@ class MollieConnect
     private function isInUse(Seller $seller): bool
     {
         $payments = Payment::query()->withoutGlobalScopes()
-            ->where('provider', ConnectedMollie::PROVIDER)->where('meta->ticket_seller', $seller->id);
+            ->where('provider', ConnectedMollie::PROVIDER)->where('meta->ticket_seller', $seller->id)
+            // "Refund validity: 365 days", https://docs.mollie.com/docs/cards
+            // After that the account is of no use, whatever is still noted here.
+            ->where('created_at', '>', now()->subYear());
 
-        // A bank transfer stays open for 12 (+2) days, long after its seats are
-        // back on sale: https://docs.mollie.com/docs/bank-transfer
-        if ((clone $payments)->whereIn('status', [Payment::STATUS_INITIATED, Payment::STATUS_OPEN])->where('created_at', '>', now()->subDays(30))->exists()) {
+        $isUnsettled = (clone $payments)->where(fn ($query) => $query
+            // A bank transfer stays open for 12 (+2) days, long after its seats
+            // are back on sale: https://docs.mollie.com/docs/bank-transfer
+            ->where(fn ($query) => $query->whereIn('status', [Payment::STATUS_INITIATED, Payment::STATUS_OPEN])->where('created_at', '>', now()->subDays(30)))
+            // Paid, but the tickets did not go out. Mollie calls again.
+            ->orWhere(fn ($query) => $query->where('status', Payment::STATUS_PAID)->whereNull('fulfilled_at')->whereColumn('refunded_cent', '<', 'amount_cent')))
+            ->exists();
+
+        if ($isUnsettled) {
             return true;
         }
 
@@ -284,6 +304,12 @@ class MollieConnect
             ->exists();
     }
 
+    /** The account as it is now. Nobody else changes it until the transaction is over. */
+    private function hold(Seller $seller): Seller
+    {
+        return Seller::query()->withoutGlobalScopes()->lockForUpdate()->findOrFail($seller->id);
+    }
+
     private function isFresh(Seller $seller): bool
     {
         return ($seller->mollie['expires_at'] ?? 0) > now()->getTimestamp() + 300;
@@ -293,7 +319,7 @@ class MollieConnect
     private function remember(Seller $seller, array $facts): void
     {
         DB::transaction(function () use ($seller, $facts): void {
-            $current = Seller::query()->withoutGlobalScopes()->lockForUpdate()->findOrFail($seller->id);
+            $current = $this->hold($seller);
 
             // Disconnected while Mollie was being asked. An account without
             // keys would look connected and could not be used or removed.

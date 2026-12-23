@@ -52,7 +52,11 @@ class ConnectedMollie extends MollieGateway
 
     public function createPayment(array $payload): CheckoutSession
     {
-        $seller = $this->seller ?? throw new LogicException('statamic-tickets: a payment needs a seller.');
+        $id = $this->seller->id ?? throw new LogicException('statamic-tickets: a payment needs a seller.');
+        // The lock waits for somebody who is disconnecting the account right
+        // now. This payment is written down here already, so either they have
+        // seen it and leave the account, or it is gone and nothing is charged.
+        $seller = Seller::query()->withoutGlobalScopes()->sharedLock()->findOrFail($id);
         $this->signIn($seller);
 
         $payload['profileId'] = $seller->mollie['profile'];
