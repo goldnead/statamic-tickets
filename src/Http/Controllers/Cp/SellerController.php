@@ -3,7 +3,9 @@
 namespace Goldnead\Tickets\Http\Controllers\Cp;
 
 use Goldnead\Events\Support\Setup;
+use Goldnead\Tickets\Exceptions\MollieRefused;
 use Goldnead\Tickets\Models\Seller;
+use Goldnead\Tickets\MollieConnect;
 use Goldnead\Tickets\Support\Forms;
 use Illuminate\Contracts\Support\Responsable;
 use Illuminate\Http\RedirectResponse;
@@ -13,10 +15,11 @@ use Inertia\Inertia;
 use Inertia\Response;
 use Statamic\CP\Column;
 use Statamic\CP\PublishForm;
+use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 
 class SellerController extends Controller
 {
-    public function index(): Response
+    public function index(MollieConnect $connect): Response
     {
         if ($setup = Setup::guard(__('tickets::cp.sellers'), 'ticket_sellers', 'ticket_sales')) {
             return $setup;
@@ -28,7 +31,10 @@ class SellerController extends Controller
                 'name' => $seller->name,
                 'email' => $seller->email,
                 'sales' => (int) $seller->getAttribute('sales_count'),
-                'account' => $seller->gateway() !== null,
+                'account' => $this->account($seller),
+                'connectUrl' => $connect->isAvailable() && in_array($seller->accountState(), ['none', 'lost'], true)
+                    ? cp_route('tickets.sellers.connect', ['ticketSeller' => $seller->id]) : null,
+                'disconnectUrl' => $seller->mollie === null ? null : cp_route('tickets.sellers.disconnect', ['ticketSeller' => $seller->id]),
                 'editUrl' => cp_route('tickets.sellers.edit', ['ticketSeller' => $seller->id]),
                 // Who has sold something stays: the orders name them.
                 'deleteUrl' => $seller->getAttribute('sales_count') > 0 ? null : cp_route('tickets.sellers.destroy', ['ticketSeller' => $seller->id]),
@@ -64,15 +70,44 @@ class SellerController extends Controller
         return $this->save(Seller::query()->findOrFail($ticketSeller), $request);
     }
 
-    public function destroy(int $ticketSeller): RedirectResponse
+    public function destroy(MollieConnect $connect, int $ticketSeller): RedirectResponse
     {
         $seller = Seller::query()->withCount('sales')->findOrFail($ticketSeller);
 
         abort_if($seller->getAttribute('sales_count') > 0, 409);
 
+        $connect->disconnect($seller);
         $seller->delete();
 
         return redirect()->to(cp_route('tickets.sellers.index'))->with('success', __('tickets::cp.seller_deleted'));
+    }
+
+    /** Off to Mollie, where the seller agrees. */
+    public function connect(MollieConnect $connect, int $ticketSeller): SymfonyResponse
+    {
+        abort_unless($connect->isAvailable(), 404);
+
+        return Inertia::location($connect->url(Seller::query()->findOrFail($ticketSeller), cp_route('tickets.sellers.index')));
+    }
+
+    public function disconnect(MollieConnect $connect, int $ticketSeller): RedirectResponse
+    {
+        $back = redirect()->to(cp_route('tickets.sellers.index'));
+
+        try {
+            $connect->disconnect(Seller::query()->findOrFail($ticketSeller));
+        } catch (MollieRefused $e) {
+            return $back->with('error', $e->getMessage());
+        }
+
+        return $back->with('success', __('tickets::cp.mollie.disconnected'));
+    }
+
+    private function account(Seller $seller): string
+    {
+        $label = __('tickets::cp.account.'.$seller->accountState(), ['name' => $seller->mollie['name'] ?? '']);
+
+        return $seller->accountState() === 'ready' && MollieConnect::isTest() ? $label.' '.__('tickets::cp.account.test') : $label;
     }
 
     private function form(?Seller $seller): PublishForm

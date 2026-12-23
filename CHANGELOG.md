@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Tag names, tag parameters, config keys,
 permissions and published views are part of the public API from the first release.
 
+## [Unreleased]
+
+### Added
+
+- Mollie Connect: a seller connects a Mollie account of their own, and the money for their tickets goes
+  straight there. Refunds are taken from the same account. Sites can offer it from their own screens.
+- `php please tickets:accounts`, hourly: notices when Mollie has finished checking a seller, or when
+  a seller has withdrawn the access.
+
+### Changed
+
+- Requires `mollie/mollie-api-php` 3 and a `statamic-payments` that can refund on connected accounts.
+
 ## [0.1.0] - 2026-12-23
 
 ### Added

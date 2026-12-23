@@ -1,0 +1,286 @@
+<?php
+
+namespace Goldnead\Tickets;
+
+use Goldnead\Events\Models\Occurrence;
+use Goldnead\StatamicPayments\Models\Payment;
+use Goldnead\StatamicPayments\Support\ProviderUnavailable;
+use Goldnead\Tickets\Enums\OrderStatus;
+use Goldnead\Tickets\Exceptions\MollieRefused;
+use Goldnead\Tickets\Models\Order;
+use Goldnead\Tickets\Models\Sale;
+use Goldnead\Tickets\Models\Seller;
+use Goldnead\Tickets\Support\ConnectedMollie;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\Response;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+use Mollie\Api\MollieApiClient;
+use Throwable;
+
+/**
+ * Lets a seller connect their own Mollie account, so that the money for their
+ * tickets goes to them and never through this site.
+ *
+ * Works the same from the Control Panel and from a site with screens of its
+ * own: send the person to {@see self::url()}, they come back to where you say.
+ * Whoever calls it has to make sure first that they may act for the seller.
+ *
+ * @see https://docs.mollie.com/docs/authentication-via-oauth
+ */
+class MollieConnect
+{
+    private const AUTHORIZE = 'https://my.mollie.com/oauth2/authorize';
+
+    private const TOKENS = 'https://api.mollie.com/oauth2/tokens';
+
+    /** Everything at once: a scope added later means asking every seller again. */
+    private const SCOPES = 'payments.read payments.write refunds.read refunds.write profiles.read organizations.read onboarding.read';
+
+    private const SESSION = 'tickets.mollie';
+
+    /** Whether this site is registered with Mollie as an app sellers can connect to. */
+    public function isAvailable(): bool
+    {
+        return filled(config('tickets.mollie.client_id')) && filled(config('tickets.mollie.client_secret'));
+    }
+
+    /**
+     * Where the seller agrees, on Mollie's site.
+     *
+     * The state ties the answer to this browser. Without it somebody could make
+     * a choir's browser finish a connection to an account of their own, and the
+     * choir's money would go there.
+     *
+     * @param  string  $returnTo  Where they land afterwards. `success` or `error` in the session says how it went.
+     */
+    public function url(Seller $seller, string $returnTo): string
+    {
+        $state = Str::random(40);
+        session()->put(self::SESSION, ['state' => $state, 'seller' => $seller->id, 'return' => $returnTo]);
+
+        return self::AUTHORIZE.'?'.http_build_query([
+            'client_id' => config('tickets.mollie.client_id'),
+            'redirect_uri' => route('tickets.mollie.callback'),
+            'state' => $state,
+            'scope' => self::SCOPES,
+            'response_type' => 'code',
+        ], '', '&', PHP_QUERY_RFC3986);
+    }
+
+    /**
+     * The seller is back from Mollie.
+     *
+     * @return array{Seller, string} the seller, and where they want to go
+     */
+    public function pending(Request $request): array
+    {
+        $pending = $request->session()->pull(self::SESSION);
+        $state = $request->query('state');
+
+        abort_unless(is_array($pending) && is_string($state) && hash_equals($pending['state'], $state), 403);
+
+        return [Seller::query()->withoutGlobalScopes()->findOrFail($pending['seller']), $pending['return']];
+    }
+
+    /** @throws MollieRefused */
+    public function connect(Seller $seller, string $code): void
+    {
+        $answer = $this->ask(['grant_type' => 'authorization_code', 'code' => $code, 'redirect_uri' => route('tickets.mollie.callback')]);
+
+        if (! $answer->successful()) {
+            throw MollieRefused::because('not_connected');
+        }
+
+        $keys = $this->keys($answer);
+        $client = $this->client($keys['access_token']);
+        $organization = $client->organizations->current();
+        $known = $seller->mollie['organization'] ?? null;
+
+        // The payments of the old account could neither be confirmed nor
+        // refunded with the keys of the new one.
+        if ($known !== null && $known !== (string) $organization->id && $this->isInUse($seller)) {
+            throw MollieRefused::because('other_account', ['name' => $seller->mollie['name']]);
+        }
+
+        $this->remember($seller, $keys + $this->look($client) + [
+            'organization' => (string) $organization->id,
+            'name' => (string) $organization->name,
+            'lost' => false,
+        ]);
+    }
+
+    /** @throws MollieRefused */
+    public function disconnect(Seller $seller): void
+    {
+        if ($this->isInUse($seller)) {
+            throw MollieRefused::because('in_use');
+        }
+
+        $key = $seller->mollie['refresh_token'] ?? null;
+
+        if ($key === null) {
+            return;
+        }
+
+        $seller->update(['mollie' => null]);
+
+        // Ours is gone either way. Mollie forgetting it as well is a courtesy.
+        try {
+            $this->http()->delete(self::TOKENS, ['token_type_hint' => 'refresh_token', 'token' => $key])->throw();
+        } catch (Throwable $e) {
+            Log::notice('statamic-tickets: Mollie did not revoke the access of a seller who disconnected.', ['seller' => $seller->id, 'exception' => $e->getMessage()]);
+        }
+    }
+
+    /**
+     * Asks again whether Mollie pays out to this seller, and which profile to use.
+     *
+     * Mollie checks new customers for days, and nobody is told when it is done.
+     */
+    public function check(Seller $seller): void
+    {
+        $this->remember($seller, $this->look($this->client($this->key($seller))));
+    }
+
+    /**
+     * A key for this seller's account that works for the next minutes.
+     *
+     * @throws ProviderUnavailable
+     */
+    public function key(Seller $seller): string
+    {
+        if ($this->isFresh($seller)) {
+            return $seller->mollie['access_token'];
+        }
+
+        // One at a time: two requests must not both ask for a new key and then
+        // keep the older answer.
+        $key = DB::transaction(function () use ($seller): ?string {
+            $current = Seller::query()->withoutGlobalScopes()->lockForUpdate()->findOrFail($seller->id);
+
+            if (! $this->isFresh($current)) {
+                if (! isset($current->mollie['refresh_token'])) {
+                    return null;
+                }
+
+                $answer = $this->ask(['grant_type' => 'refresh_token', 'refresh_token' => $current->mollie['refresh_token']]);
+
+                // Only this answer is about the seller. Every other refusal is
+                // about this site, and must not cut off all of them.
+                if ($answer->json('error') === 'invalid_grant') {
+                    Log::error('statamic-tickets: a seller has withdrawn the access to their Mollie account. They cannot sell until they connect again.', ['seller' => $current->id]);
+                    $current->update(['mollie' => ['lost' => true] + $current->mollie]);
+
+                    return null;
+                }
+
+                if (! $answer->successful()) {
+                    Log::error('statamic-tickets: Mollie gave no key for a connected account. Check TICKETS_MOLLIE_CLIENT_ID and TICKETS_MOLLIE_CLIENT_SECRET.', ['seller' => $current->id, 'status' => $answer->status(), 'error' => $answer->json('error')]);
+
+                    throw new ProviderUnavailable("statamic-tickets: Mollie answered {$answer->status()} instead of a key.");
+                }
+
+                $current->update(['mollie' => ['lost' => false] + $this->keys($answer) + $current->mollie]);
+            }
+
+            return $current->mollie['access_token'];
+        });
+
+        $seller->refresh();
+
+        return $key ?? throw new ProviderUnavailable("statamic-tickets: seller {$seller->id} has no working connection to Mollie.");
+    }
+
+    /** The key was refused although it should still work. The next request gets a new one. */
+    public function distrust(Seller $seller): void
+    {
+        $this->remember($seller, ['expires_at' => 0]);
+    }
+
+    public function client(string $key): MollieApiClient
+    {
+        return app(MollieApiClient::class)->setAccessToken($key)->test($this->isTest());
+    }
+
+    public static function isTest(): bool
+    {
+        return (bool) config('tickets.mollie.test', false);
+    }
+
+    /** @return array{profile: string, can_receive: bool} */
+    private function look(MollieApiClient $client): array
+    {
+        $profiles = collect(iterator_to_array($client->profiles->iterator(), false));
+
+        // ponytail: the first verified website profile. Let the seller choose
+        // once somebody has several and minds which one it is.
+        $profile = $profiles->firstWhere('status', 'verified') ?? $profiles->first() ?? throw MollieRefused::because('no_profile');
+
+        return [
+            'profile' => (string) $profile->id,
+            'can_receive' => $profile->status === 'verified' && (bool) $client->onboarding->status()->canReceivePayments,
+        ];
+    }
+
+    /** Whether money for a date still to come, or money to give back, lies in the connected account. */
+    private function isInUse(Seller $seller): bool
+    {
+        return Order::query()
+            ->whereIn('payment_id', Payment::query()->withoutGlobalScopes()->where('provider', ConnectedMollie::PROVIDER)->select('id'))
+            ->whereIn('sale_id', Sale::query()->withoutGlobalScopes()->where('seller_id', $seller->id)->select('id'))
+            ->where(fn ($query) => $query->where('status', OrderStatus::Overbooked->value)->orWhere(fn ($query) => $query
+                ->whereIn('status', [OrderStatus::Held->value, OrderStatus::Paid->value])
+                ->whereIn('sale_id', Sale::query()->withoutGlobalScopes()->whereIn('occurrence_id', Occurrence::query()->withoutGlobalScopes()
+                    ->where('starts_at', '>', Order::now()->subDay())->select('id'))->select('id'))))
+            ->exists();
+    }
+
+    private function isFresh(Seller $seller): bool
+    {
+        return ($seller->mollie['expires_at'] ?? 0) > now()->getTimestamp() + 300;
+    }
+
+    /** @param array<string, mixed> $facts */
+    private function remember(Seller $seller, array $facts): void
+    {
+        DB::transaction(function () use ($seller, $facts): void {
+            $current = Seller::query()->withoutGlobalScopes()->lockForUpdate()->findOrFail($seller->id);
+            $current->update(['mollie' => $facts + ($current->mollie ?? [])]);
+        });
+
+        $seller->refresh();
+    }
+
+    /** @return array{access_token: string, refresh_token: string, expires_at: int} */
+    private function keys(Response $answer): array
+    {
+        return [
+            'access_token' => (string) $answer->json('access_token'),
+            'refresh_token' => (string) $answer->json('refresh_token'),
+            'expires_at' => now()->getTimestamp() + (int) $answer->json('expires_in'),
+        ];
+    }
+
+    /** @param array<string, string> $grant */
+    private function ask(array $grant): Response
+    {
+        try {
+            $answer = $this->http()->post(self::TOKENS, $grant);
+        } catch (ConnectionException $e) {
+            throw new ProviderUnavailable('statamic-tickets: Mollie could not be asked for a key: '.$e->getMessage(), 0, $e);
+        }
+
+        return $answer;
+    }
+
+    private function http(): PendingRequest
+    {
+        return Http::asForm()->timeout(10)
+            ->withBasicAuth((string) config('tickets.mollie.client_id'), (string) config('tickets.mollie.client_secret'));
+    }
+}

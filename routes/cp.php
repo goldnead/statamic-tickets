@@ -29,6 +29,8 @@ Route::prefix('tickets')->name('tickets.')->group(function (): void {
             Route::get('{ticketSeller}/edit', [SellerController::class, 'edit'])->whereNumber('ticketSeller')->name('edit');
             Route::patch('{ticketSeller}', [SellerController::class, 'update'])->whereNumber('ticketSeller')->name('update');
             Route::delete('{ticketSeller}', [SellerController::class, 'destroy'])->whereNumber('ticketSeller')->name('destroy');
+            Route::post('{ticketSeller}/mollie', [SellerController::class, 'connect'])->whereNumber('ticketSeller')->name('connect');
+            Route::delete('{ticketSeller}/mollie', [SellerController::class, 'disconnect'])->whereNumber('ticketSeller')->name('disconnect');
         });
     });
 

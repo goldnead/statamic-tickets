@@ -8,6 +8,7 @@ use Goldnead\StatamicPayments\Support\Money;
 use Goldnead\Tickets\Models\Sale;
 use Goldnead\Tickets\Models\Seller;
 use Goldnead\Tickets\Models\TicketType;
+use Goldnead\Tickets\MollieConnect;
 use Goldnead\Tickets\Sales;
 use Illuminate\Support\Arr;
 use Statamic\Facades\Blueprint;
@@ -70,7 +71,8 @@ class Forms
                 'email' => ['type' => 'text', 'input_type' => 'email', 'validate' => ['required', 'email', 'max:191'], 'width' => 50, 'instructions' => true],
                 'phone' => ['type' => 'text', 'validate' => ['nullable', 'max:64'], 'width' => 50],
                 'tax_note' => ['type' => 'text', 'validate' => ['nullable', 'max:255'], 'instructions' => true],
-                'uses_site_account' => ['type' => 'toggle', 'instructions' => true],
+                'uses_site_account' => ['type' => 'toggle', 'instructions' => app(MollieConnect::class)->isAvailable()
+                    ? __('tickets::cp.field.uses_site_account_or_connect') : true],
             ]),
         ]);
     }

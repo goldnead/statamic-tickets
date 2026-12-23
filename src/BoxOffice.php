@@ -15,6 +15,7 @@ use Goldnead\Tickets\Jobs\SendTickets;
 use Goldnead\Tickets\Models\Order;
 use Goldnead\Tickets\Models\Sale;
 use Goldnead\Tickets\Models\Ticket;
+use Goldnead\Tickets\Support\ConnectedMollie;
 use Goldnead\Tickets\Support\Quote;
 use Goldnead\Tickets\Support\Seats;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -169,7 +170,12 @@ class BoxOffice
                 $products,
                 ['email' => $order->email, 'name' => $order->name],
                 $order->url(),
-                details: ['meta' => ['ticket_order' => $order->uuid]],
+                details: ['meta' => ['ticket_order' => $order->uuid] + ($gateway instanceof ConnectedMollie ? [
+                    // Whose account it is, for as long as the payment exists.
+                    'ticket_seller' => $quote->sale->seller_id,
+                    // Not a sale of this site: statamic-invoices writes no invoice in its name.
+                    'sold_by' => $quote->sale->seller->name,
+                ] : [])],
                 cancelUrl: $quote->sale->url(['t' => $quote->query()]),
             );
         } catch (Throwable $e) {
