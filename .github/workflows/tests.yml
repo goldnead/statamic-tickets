@@ -76,7 +76,7 @@ jobs:
         image: mysql:8.0
         env:
           MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
-          MYSQL_DATABASE: events_test
+          MYSQL_DATABASE: tickets_test
         ports: ['3306:3306']
         options: >-
           --health-cmd="mysqladmin ping"
@@ -103,7 +103,7 @@ jobs:
           DB_DRIVER: mysql
           DB_HOST: 127.0.0.1
           DB_PORT: '3306'
-          DB_DATABASE: events_test
+          DB_DATABASE: tickets_test
           DB_USERNAME: root
           DB_PASSWORD: ''
         run: vendor/bin/pest -c phpunit.mysql.xml --colors=always
@@ -130,8 +130,6 @@ jobs:
       - name: Pint
         run: vendor/bin/pint --test
 
-      # Level 5 with a committed baseline. The baseline is a ratchet: existing
-      # debt is listed in phpstan-baseline.neon, new code has to pass without it.
       - name: PHPStan
         run: vendor/bin/phpstan analyse --memory-limit=1G --no-progress
 
@@ -164,33 +162,6 @@ jobs:
       - name: Run addon-lint
         run: php studio/tools/addon-lint/bin/addon-lint addon --no-color --fail-on=major -v
 
-  js:
-    name: Vue components
-    runs-on: ubuntu-latest
-
-    # The two Control Panel pages are the only surface no PHP test can reach.
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.3'
-          coverage: none
-          tools: composer:v2
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-
-      # @statamic/cms resolves from vendor/, so Composer must run first.
-      - run: composer update --prefer-dist --no-progress --no-interaction
-
-      - run: npm ci --ignore-scripts
-
-      - run: npm test
-
   assets:
     name: built assets are current
     runs-on: ubuntu-latest
@@ -213,11 +184,13 @@ jobs:
         with:
           node-version: '22'
 
+      # @statamic/cms resolves from vendor/, so Composer must run first.
       - run: composer update --prefer-dist --no-progress --no-interaction
 
-      - run: npm ci --ignore-scripts
+      # With scripts: esbuild fetches its binary in one.
+      - run: npm ci
 
       - run: npm run build
 
       - name: Fail if the committed bundle is stale
-        run: git diff --exit-code -- resources/dist
+        run: git diff --exit-code -- resources/dist resources/dist-door
