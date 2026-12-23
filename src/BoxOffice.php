@@ -173,8 +173,7 @@ class BoxOffice
                 cancelUrl: $quote->sale->url(['t' => $quote->query()]),
             );
         } catch (Throwable $e) {
-            // Nobody has an address to pay at, so nobody will.
-            $this->release($order);
+            $this->giveUp($order);
 
             throw $e;
         } finally {
@@ -182,7 +181,7 @@ class BoxOffice
         }
 
         if ($result === null) {
-            $this->release($order);
+            $this->giveUp($order);
 
             throw new OrderRefused($checkout->refusal() ?? __('tickets::public.refused.checkout'));
         }
@@ -192,6 +191,16 @@ class BoxOffice
         // The same click twice, and the other one has a payment already. Both go
         // there; nobody gets to see this one, and it runs out.
         return $order->refresh()->payment()?->meta['checkout_url'] ?? $result->checkoutUrl;
+    }
+
+    /** No address to pay at, so nobody will. Unless the same click went through a second time. */
+    private function giveUp(Order $order): void
+    {
+        // The second click works on the order of the first, and that one may be
+        // with the provider right now. If not, the reservation runs out.
+        if ($order->wasRecentlyCreated && $order->refresh()->payment_id === null) {
+            $this->release($order);
+        }
     }
 
     /** A payment that will not come any more. */

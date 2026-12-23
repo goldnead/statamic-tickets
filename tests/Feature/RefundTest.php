@@ -4,6 +4,7 @@ use Goldnead\BrandContext\Sending\BrandMailer;
 use Goldnead\StatamicPayments\Events\PaymentPaid;
 use Goldnead\StatamicPayments\Models\Payment;
 use Goldnead\StatamicPayments\Support\Chargebacks;
+use Goldnead\StatamicPayments\Support\RefundRequests;
 use Goldnead\StatamicPayments\Support\Refunds as PaymentRefunds;
 use Goldnead\Tickets\Door;
 use Goldnead\Tickets\Enums\OrderStatus;
@@ -12,6 +13,7 @@ use Goldnead\Tickets\Exceptions\RefundFailed;
 use Goldnead\Tickets\Jobs\SendNotice;
 use Goldnead\Tickets\Mail\Notice;
 use Goldnead\Tickets\Refunds;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 
 it('takes back one ticket of three', function () {
@@ -105,6 +107,53 @@ it('asks again when nobody ever got an answer', function () {
         ->and($sale->fresh()->taken)->toBe(0);
 });
 
+it('finds out what became of a refund nobody got an answer to', function (bool $arrived) {
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [2]);
+    $this->provider->refundFails = 'timeout';
+    rescue(fn () => app(Refunds::class)->cancel($order), report: false);
+
+    if ($arrived) {
+        $this->provider->refunds[] = ['id' => 're_1', 'amount' => 3000, 'target' => $order->payment()->provider_id,
+            'token' => DB::table('payment_refund_requests')->value('token')];
+    }
+
+    // Too early, and then the provider cannot be asked: nothing is known.
+    $this->artisan('tickets:refunds');
+    $this->travel(1)->hours();
+    $this->provider->isDown = true;
+    $this->artisan('tickets:refunds');
+    $this->artisan('tickets:release');
+    expect($order->validTickets()->whereNotNull('refund_requested_at')->count())->toBe(2);
+
+    $this->provider->isDown = false;
+    $this->artisan('tickets:refunds');
+    $this->artisan('tickets:release');
+
+    expect($order->validTickets()->whereNull('refund_requested_at')->count())->toBe($arrived ? 0 : 2)
+        ->and($sale->fresh()->taken)->toBe($arrived ? 0 : 2)
+        ->and($order->fresh()->problem)->toBe($arrived ? null : 'refund_failed');
+})->with(['it got there' => true, 'it did not' => false]);
+
+it('closes the door for a refund from the payments screen as well', function () {
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [2]);
+    [$first, $second] = $order->tickets->all();
+    $this->provider->refundsLater = true;
+    $requests = app(RefundRequests::class);
+    $payment = $order->payment();
+    $requests->confirm($payment, $requests->preview($payment, [['payment_item_id' => $payment->items[0]->id, 'quantity' => 1]])['token']);
+
+    $this->artisan('tickets:release');
+    expect(app(Door::class)->scan($sale, $second->code)['result'])->toBe('cancelled')
+        ->and(app(Door::class)->scan($sale, $first->code)['result'])->toBe('ok');
+
+    $this->travel(1)->days();
+    $this->provider->settleRefund();
+    $this->artisan('tickets:refunds');
+    expect($order->validTickets()->pluck('id')->all())->toBe([$first->id]);
+});
+
 it('leaves the tickets valid when the provider cannot be reached', function () {
     $sale = $this->sale();
     $order = $this->paidOrder($sale, [2]);
@@ -136,9 +185,12 @@ it('waits with the seat until the money is on its way', function () {
     // However long it takes.
     $this->travel(3)->days();
     $this->artisan('tickets:release');
+    $this->artisan('tickets:refunds');
     expect($first->fresh()->refund_requested_at)->not->toBeNull();
 
-    app(PaymentRefunds::class)->fromProvider($order->payment(), $this->provider->refunds[0]);
+    // The provider's notice never comes, so the answer is fetched.
+    $this->provider->settleRefund();
+    $this->artisan('tickets:refunds');
 
     expect($first->fresh()->status)->toBe(TicketStatus::Cancelled)
         ->and($second->fresh()->admits())->toBeTrue()
@@ -155,7 +207,8 @@ it('makes the tickets good again when the refund comes to nothing', function () 
     app(Refunds::class)->cancel($order);
 
     $this->travel(1)->days();
-    app(PaymentRefunds::class)->releaseFailed($order->payment(), array_pop($this->provider->refunds));
+    $this->provider->settleRefund(failed: true);
+    $this->artisan('tickets:refunds');
     $this->artisan('tickets:release');
 
     expect(app(Door::class)->scan($sale, $order->tickets[0]->code)['result'])->toBe('ok')
@@ -181,6 +234,41 @@ it('says so when money that was sent comes back', function () {
         ->and($sale->fresh()->taken)->toBe(0)
         ->and($order->fresh()->problem)->toBe('refund_came_back');
     Mail::assertSent(Notice::class, fn (Notice $mail) => $mail->kind === 'refund_came_back_seller');
+});
+
+it('keeps tickets and money together after one refund came back', function () {
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [3]);
+    [$back, $next, $last] = $order->tickets->all();
+    app(Refunds::class)->cancel($order, [$back->id]);
+    $this->provider->settleRefund(failed: true);
+    app(PaymentRefunds::class)->releaseFailed($order->payment(), $this->provider->refunds[0]);
+
+    // Another ticket is refunded. It goes, and the first one is still owed.
+    app(Refunds::class)->cancel($order->fresh(), [$next->id]);
+    expect($order->validTickets()->pluck('id')->all())->toBe([$last->id])
+        ->and($order->fresh()->problem)->toBe('refund_came_back')
+        ->and($sale->fresh()->taken)->toBe(1);
+
+    // The first one is paid out again, from the payments screen. Nobody else loses a ticket.
+    $requests = app(RefundRequests::class);
+    $payment = $order->payment();
+    $requests->confirm($payment, $requests->preview($payment, [['payment_item_id' => $payment->items[0]->id, 'quantity' => 1]])['token']);
+    expect($order->validTickets()->pluck('id')->all())->toBe([$last->id])
+        ->and($order->fresh()->problem)->toBeNull()
+        ->and($sale->fresh()->taken)->toBe(1);
+});
+
+it('does not hide a double payment behind a refund that failed', function () {
+    $order = $this->paidOrder($this->sale(), [1]);
+    $order->flag('paid_twice');
+    $this->provider->refundFails = 'rejected';
+    rescue(fn () => app(Refunds::class)->cancel($order), report: false);
+    expect($order->fresh()->problem)->toBe('paid_twice');
+
+    $this->provider->refundFails = null;
+    app(Refunds::class)->cancel($order->fresh());
+    expect($order->fresh()->problem)->toBe('paid_twice');
 });
 
 it('cancels the free ticket that was chosen, and no other', function (bool $later) {

@@ -55,7 +55,6 @@ class SendNotice implements ShouldQueue
     /** Called by the queue as well, after the last try. */
     public function failed(): void
     {
-        // Never in place of a problem with money.
-        Order::query()->whereKey($this->orderId)->whereNull('problem')->update(['problem' => 'not_told']);
+        Order::query()->find($this->orderId)?->flag('not_told');
     }
 }

@@ -2,8 +2,12 @@
 
 namespace Goldnead\Tickets;
 
+use Goldnead\StatamicPayments\Contracts\RefundGateway;
+use Goldnead\StatamicPayments\Contracts\RefundHistory;
 use Goldnead\StatamicPayments\Models\Payment;
+use Goldnead\StatamicPayments\Support\Gateways;
 use Goldnead\StatamicPayments\Support\RefundRequests;
+use Goldnead\StatamicPayments\Support\Refunds as Bookings;
 use Goldnead\Tickets\Enums\OrderStatus;
 use Goldnead\Tickets\Enums\TicketStatus;
 use Goldnead\Tickets\Exceptions\RefundFailed;
@@ -14,6 +18,7 @@ use Goldnead\Tickets\Support\Seats;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Throwable;
 
 /**
@@ -32,6 +37,9 @@ class Refunds
 {
     /** Minutes. As long as payments waits for an answer before it allows another try. */
     private const PATIENCE = 15;
+
+    /** Why a ticket is cancelled whose money is here again, and the mark on its order. */
+    private const CAME_BACK = 'refund_came_back';
 
     public function __construct(private Seats $seats) {}
 
@@ -165,77 +173,97 @@ class Refunds
 
         if (! $this->paysFor($payment, $order)) {
             // Paid twice, and this is the payment that was one too many.
-            if ($isFull && $order->problem === 'paid_twice') {
-                $order->flag(null);
+            if ($isFull) {
+                $this->settle($order, 'paid_twice');
             }
 
             return;
-        }
-
-        if (str_starts_with((string) $order->problem, 'refund_')) {
-            $order->flag(null);
         }
 
         if ($order->status === OrderStatus::Overbooked) {
             if ($isFull) {
                 $order->forceFill(['status' => OrderStatus::Refunded])->save();
+                $this->settle($order, 'refund_failed', self::CAME_BACK);
             }
 
             return;
         }
 
-        $named = DB::table('payment_refunds')->where('payment_id', $payment->getKey())
-            ->whereNull('reversed_at')->whereNotNull('lines')->pluck('lines')
-            ->flatMap(fn (string $json): array => (array) json_decode($json, true, flags: JSON_THROW_ON_ERROR));
+        $lines = $this->bookedLines($payment);
+        $isNamed = $lines->sum('amount_cent') >= $payment->refunded_cent;
 
-        if ($named->sum('amount_cent') < $payment->refunded_cent) {
-            if ($isFull) {
-                $this->void($order, $order->validTickets()->pluck('id')->all(), 'refunded');
-
-                return;
-            }
-
+        if (! $isNamed && ! $isFull) {
             // An amount without a ticket, from the provider's own dashboard. A
             // goodwill gesture is possible, so the tickets stay good.
             Log::notice('statamic-tickets: part of an order was refunded without naming tickets; they stay valid.', ['order' => $order->uuid]);
         }
 
-        $this->void($order, $this->ticketsFor($order, $payment, $named->groupBy('payment_item_id')
-            ->map(fn (Collection $rows): int => (int) $rows->sum('quantity'))), 'refunded');
+        $ids = $isFull && ! $isNamed
+            ? $order->tickets()->pluck('id')->all()
+            : $this->ticketsFor($order, $this->perType($order, $payment, $lines));
+
+        $order->tickets()->whereKey($ids)->where('cancel_reason', self::CAME_BACK)->update(['cancel_reason' => 'refunded']);
+        $this->void($order, $ids, 'refunded');
+        $this->settle($order, 'refund_failed', self::CAME_BACK);
     }
 
     /**
-     * The tickets behind refunded items of a payment, minus those cancelled before.
+     * The tickets behind refunded items, minus those cancelled for it before.
      *
      * From the ticket screen they are marked. From the payments screen it is only
-     * known how many of each kind, so the newest unused ones go.
+     * known how many of each kind: first come those that are still owed because
+     * an earlier refund came back, then the newest unused ones.
      *
-     * @param  Collection<int|string, int>  $refunded  payment item id => number
+     * @param  Collection<int, int>  $refunded  type id => number
      * @return list<int>
      */
-    private function ticketsFor(Order $order, Payment $payment, Collection $refunded): array
+    private function ticketsFor(Order $order, Collection $refunded): array
     {
-        $all = $order->tickets()->with('type')->get();
-        $valid = $all->where('status', TicketStatus::Valid);
+        $all = $order->tickets()->get();
         $gone = collect();
 
-        foreach ($refunded as $itemId => $quantity) {
-            $product = $payment->items->firstWhere('id', $itemId)?->product;
-            $isMeant = fn (Ticket $ticket): bool => BoxOffice::HANDLE.$ticket->type->uuid === $product;
-            $missing = $quantity - $all->filter($isMeant)->where('cancel_reason', 'refunded')->count();
+        foreach ($refunded as $typeId => $quantity) {
+            $ofType = $all->where('type_id', $typeId);
 
-            $gone = $gone->concat($valid->filter($isMeant)
-                ->sortByDesc(fn (Ticket $ticket) => [$ticket->refund_requested_at?->getTimestamp() ?? 0, $ticket->checked_in_at === null, $ticket->id])
-                ->take(max(0, $missing)));
+            $gone = $gone->concat($ofType
+                ->filter(fn (Ticket $ticket) => $ticket->status === TicketStatus::Valid || $ticket->cancel_reason === self::CAME_BACK)
+                ->sortByDesc(fn (Ticket $ticket) => [
+                    $ticket->refund_requested_at?->getTimestamp() ?? 0,
+                    $ticket->cancel_reason === self::CAME_BACK,
+                    $ticket->checked_in_at === null,
+                    $ticket->id,
+                ])
+                ->take(max(0, $quantity - $ofType->where('cancel_reason', 'refunded')->count())));
         }
 
         // Free tickets are on no refund. The ones chosen together with these go
         // with them.
         $mark = $gone->max('refund_requested_at');
 
-        return $gone->concat($mark === null ? [] : $valid
+        return $gone->concat($mark === null ? [] : $all
             ->filter(fn (Ticket $ticket) => $ticket->price_cent === 0 && $ticket->refund_requested_at?->equalTo($mark)))
             ->pluck('id')->all();
+    }
+
+    /** @return Collection<int, array{payment_item_id: int, quantity: int, amount_cent: int}> what every booked refund says it was for */
+    private function bookedLines(Payment $payment): Collection
+    {
+        return DB::table('payment_refunds')->where('payment_id', $payment->getKey())
+            ->whereNull('reversed_at')->whereNotNull('lines')->pluck('lines')
+            ->flatMap(fn (string $json): array => (array) json_decode($json, true, flags: JSON_THROW_ON_ERROR));
+    }
+
+    /**
+     * @param  Collection<int, array{payment_item_id: int, quantity: int, amount_cent: int}>  $lines
+     * @return Collection<int, int> type id => number
+     */
+    private function perType(Order $order, Payment $payment, Collection $lines): Collection
+    {
+        $types = DB::table('ticket_types')->where('sale_id', $order->sale_id)->pluck('id', 'uuid');
+
+        return $lines->groupBy('payment_item_id')->mapWithKeys(fn (Collection $rows, int|string $itemId): array => [
+            (int) $types->get(Str::after((string) $payment->items->firstWhere('id', $itemId)?->product, BoxOffice::HANDLE)) => (int) $rows->sum('quantity'),
+        ]);
     }
 
     /**
@@ -255,7 +283,16 @@ class Refunds
             $order->forceFill(['status' => OrderStatus::Overbooked])->save();
         }
 
-        $this->report($order, 'refund_came_back');
+        // More tickets are cancelled now than money has gone back for. Those
+        // are remembered, or the next refund would count them as its own.
+        $paidFor = $this->perType($order, $payment, $this->bookedLines($payment));
+
+        foreach ($order->tickets()->where('cancel_reason', 'refunded')->where('price_cent', '>', 0)->get()->groupBy('type_id') as $typeId => $tickets) {
+            Ticket::query()->whereKey($tickets->sortByDesc('cancelled_at')->take(max(0, $tickets->count() - $paidFor->get($typeId, 0)))->pluck('id'))
+                ->update(['cancel_reason' => self::CAME_BACK]);
+        }
+
+        $this->report($order, self::CAME_BACK);
     }
 
     /** The bank took the money back. The tickets go with it. */
@@ -291,6 +328,94 @@ class Refunds
         });
 
         return $reopened;
+    }
+
+    /**
+     * Every minute: a refund asked for on the payments screen closes the door
+     * for its tickets as well.
+     */
+    public function follow(): void
+    {
+        foreach (DB::table('payment_refund_requests')->pluck('payment_id') as $paymentId) {
+            DB::transaction(function () use ($paymentId): void {
+                // Held, so that the refund is not booked between the two looks
+                // and then counted in both.
+                $payment = Payment::query()->withoutGlobalScopes()->lockForUpdate()->find($paymentId);
+                $lines = DB::table('payment_refund_requests')->where('payment_id', $paymentId)->value('lines');
+                $order = Order::query()->where('payment_id', $paymentId)->where('status', OrderStatus::Paid->value)
+                    ->whereDoesntHave('tickets', fn ($query) => $query->whereNotNull('refund_requested_at'))->first();
+
+                if ($payment === null || $lines === null || $order === null) {
+                    return;
+                }
+
+                $lines = $this->bookedLines($payment)->concat((array) json_decode($lines, true, flags: JSON_THROW_ON_ERROR));
+
+                $order->validTickets()->whereKey($this->ticketsFor($order, $this->perType($order, $payment, $lines)))
+                    ->update(['refund_requested_at' => Order::now()]);
+            }, 3);
+        }
+    }
+
+    /**
+     * Every hour: asks the provider what became of open refunds.
+     *
+     * Its notices tell most of the time. One that is lost must not leave a
+     * ticket closed for ever.
+     *
+     * @return int How many.
+     */
+    public function ask(): int
+    {
+        $asked = 0;
+        $open = DB::table('payment_refund_requests')->where('created_at', '<', now()->subMinutes(self::PATIENCE))
+            ->whereIn('payment_id', Order::query()->whereNotNull('payment_id')->select('payment_id'))->get();
+
+        foreach ($open as $request) {
+            try {
+                $payment = Payment::query()->withoutGlobalScopes()->findOrFail($request->payment_id);
+                $gateway = app(Gateways::class)->for($payment);
+
+                if (! $gateway instanceof RefundGateway || ! $gateway instanceof RefundHistory) {
+                    continue;
+                }
+
+                $history = $gateway->refundsFor($gateway->refundTarget((string) $payment->provider_id), true);
+                $bookings = app(Bookings::class);
+
+                foreach ($history as $refund) {
+                    match (true) {
+                        $refund['failed'] ?? false => $bookings->releaseFailed($payment, $refund),
+                        $refund['pending'] ?? false => null,
+                        default => $bookings->fromProvider($payment, $refund),
+                    };
+                }
+
+                // The provider never heard of it, so no money has moved. Payments
+                // drops such a request as well, but only when somebody tries again.
+                if (! in_array($request->token, array_column($history, 'token'), true)) {
+                    DB::table('payment_refund_requests')->where('token', $request->token)->whereNull('reference')->delete();
+                }
+
+                $asked++;
+            } catch (Throwable $e) {
+                // One that fails must not keep the others waiting.
+                report($e);
+            }
+        }
+
+        return $asked;
+    }
+
+    /**
+     * Takes a mark off the order when it was one of these, and puts it back
+     * while a refund that came back is still owed.
+     */
+    private function settle(Order $order, string ...$problems): void
+    {
+        if (in_array($order->problem, $problems, true)) {
+            $order->flag($order->tickets()->where('cancel_reason', self::CAME_BACK)->exists() ? self::CAME_BACK : null);
+        }
     }
 
     /** Shown in the Control Panel until somebody has dealt with it, and sent to the seller. */

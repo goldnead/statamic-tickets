@@ -19,7 +19,7 @@ class FakeProvider implements ClosesCheckout, PaymentGateway, RefundGateway, Ref
     /** @var array<string, array{status: string, payload: array<string, mixed>}> */
     public array $payments = [];
 
-    /** @var list<array{id: string, amount: int, target: string}> */
+    /** @var list<array{id: string, amount: int, target: string, token: string, pending?: bool, failed?: bool}> */
     public array $refunds = [];
 
     public bool $isDown = false;
@@ -85,17 +85,31 @@ class FakeProvider implements ClosesCheckout, PaymentGateway, RefundGateway, Ref
             throw $this->refundFails === 'rejected' ? new RefundRejected('No balance.', 422) : new RuntimeException('Timeout.');
         }
 
-        $this->refunds[] = ['id' => $id = 're_'.count($this->refunds), 'amount' => $amountCent, 'target' => $target];
+        $id = 're_'.bin2hex(random_bytes(4));
+        $this->refunds[] = ['id' => $id, 'amount' => $amountCent, 'target' => $target, 'token' => $token]
+            + ($this->refundsLater ? ['pending' => true] : []);
 
         return ['reference' => $id, 'completed' => ! $this->refundsLater];
     }
 
+    /** The bank has done its work: the last refund is through, or it is not. */
+    public function settleRefund(bool $failed = false): void
+    {
+        $last = array_key_last($this->refunds);
+        unset($this->refunds[$last]['pending']);
+
+        if ($failed) {
+            $this->refunds[$last]['failed'] = true;
+        }
+    }
+
     public function refundsFor(string $target, bool $includeUnsettled = false): array
     {
-        return array_values(array_map(
-            fn (array $refund) => ['id' => $refund['id'], 'amount' => $refund['amount']],
-            array_filter($this->refunds, fn (array $refund) => $refund['target'] === $target),
-        ));
+        if ($this->isDown) {
+            throw new ProviderUnavailable('The provider is down.');
+        }
+
+        return array_values(array_filter($this->refunds, fn (array $refund) => $refund['target'] === $target));
     }
 
     public function lastId(): string

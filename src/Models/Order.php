@@ -78,10 +78,21 @@ class Order extends Model
         return $this->payment_id === null ? null : Payment::query()->withoutGlobalScopes()->find($this->payment_id);
     }
 
-    /** Says in the Control Panel that somebody has to look: a key of `cp.problem`. Null when it is done. */
+    /**
+     * Says in the Control Panel that somebody has to look: a key of `cp.problem`.
+     * Null when it is done.
+     *
+     * There is room for one. Money in the wrong hands stays, whatever else goes
+     * wrong; a refund that failed can be seen and tried again.
+     */
     public function flag(?string $problem): void
     {
-        $this->forceFill(['problem' => $problem])->save();
+        self::query()->whereKey($this->id)
+            ->when($problem === 'not_told', fn ($query) => $query->whereNull('problem'))
+            ->when($problem === 'refund_failed', fn ($query) => $query->where(fn ($query) => $query->whereNull('problem')->orWhere('problem', 'not_told')))
+            ->update(['problem' => $problem]);
+
+        $this->refresh();
     }
 
     /** Recognises the browser of a buyer without keeping its session. */

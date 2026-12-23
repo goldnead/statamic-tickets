@@ -34,10 +34,13 @@ abstract class ConcurrencyTestCase extends TestCase
 
     protected function tearDown(): void
     {
-        // The next test may be one that expects empty tables.
-        if ($this->app) {
-            $this->truncateTablesForAllConnections();
+        // Skipped before there was anything to clean up.
+        if (! $this->app) {
+            return;
         }
+
+        // The next test may be one that expects empty tables.
+        $this->truncateTablesForAllConnections();
 
         parent::tearDown();
     }

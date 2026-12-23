@@ -97,6 +97,7 @@ class ServiceProvider extends AddonServiceProvider
     protected function schedule(Schedule $schedule): void
     {
         $schedule->command('tickets:release')->everyMinute()->withoutOverlapping(10);
+        $schedule->command('tickets:refunds')->hourly()->withoutOverlapping(30);
         $schedule->command('tickets:forget')->daily();
     }
 }

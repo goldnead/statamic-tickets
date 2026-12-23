@@ -135,13 +135,17 @@ on sale, when the payment provider confirms that the money is on its way. With M
 the next working day. Until then the order says "refund under way", and a second refund of the same
 order has to wait.
 
-If the provider refuses, the ticket is valid again within a quarter of an hour, the order is marked
-and the seller gets an e-mail. If nobody knows whether the money went (the connection broke in the
-middle), the ticket stays blocked and the order says "refund unclear". Refund it again after 15
-minutes: the provider is asked first, so nobody is paid twice.
+If the refund fails, the ticket is valid again, the order is marked and the seller gets an e-mail. If
+nobody knows whether the money went (the connection broke in the middle), the ticket stays blocked
+and the order says "refund unclear". Within the hour the package asks the provider and sorts it out.
 
-A refund started on the payments screen or in the provider's own dashboard is followed as well. An
-amount without a ticket, such as 5 € for a bad seat, leaves the tickets valid.
+A refund started on the payments screen is followed as well: it closes the door for the newest unused
+tickets of that kind within a minute. One made in the provider's own dashboard cancels the tickets
+when it returns the whole amount. Any smaller amount, such as 5 € for a bad seat, leaves them valid.
+
+If a refund comes back after days (a closed account, for example), the tickets stay cancelled, because
+their seats may be sold. The order says "refund came back" and the seller gets an e-mail. Refund the
+same kind of ticket once more on the payments screen, or pay by bank transfer and mark it as done.
 
 A red mark such as "refund failed" or "paid twice" stays on an order until the next refund works or
 somebody picks **Mark as done**.
@@ -173,6 +177,7 @@ Payment data is kept by `statamic-payments` under its own rules.
 | | |
 |---|---|
 | `php please tickets:release` | ends reservations whose time is up and refunds that came to nothing; runs every minute |
+| `php please tickets:refunds` | asks the payment provider what became of open refunds; runs hourly |
 | `php please tickets:forget` | removes names from past orders; runs daily |
 
 ## Limits

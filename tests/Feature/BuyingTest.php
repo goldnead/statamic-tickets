@@ -149,6 +149,19 @@ it('does not tell somebody that their own seats are gone', function () {
     expect(Order::query()->count())->toBe(1)->and($sale->fresh()->taken)->toBe(2);
 });
 
+it('keeps the seats of the first click when the second one fails', function () {
+    $sale = $this->sale();
+    $this->order($sale, [2]);
+    // The first click is still talking to the provider.
+    $this->lastOrder()->forceFill(['payment_id' => null])->save();
+    Payment::query()->delete();
+    $this->provider->isDown = true;
+
+    expect(fn () => $this->order($sale, [2]))->toThrow(RuntimeException::class)
+        ->and($this->lastOrder()->status)->toBe(OrderStatus::Held)
+        ->and($sale->fresh()->taken)->toBe(2);
+});
+
 it('keeps the order when a payment nobody uses runs out', function () {
     $sale = $this->sale();
     $this->order($sale, [1]);
