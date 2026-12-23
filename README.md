@@ -44,7 +44,9 @@ php artisan migrate
 
 Then set up your payment provider as described in `statamic-payments`. Free tickets need none.
 
-## The first sale
+## Usage
+
+### The first sale
 
 1. **Content → Events:** create the event and its date, if they do not exist yet.
 2. **Content → Tickets → Sellers:** enter who sells. Name, address and e-mail address appear on the
@@ -73,7 +75,7 @@ payment account can only offer free tickets. Their money never goes to the site'
 At the moment there is one account per site, the one in `statamic-payments`. Accounts of their own
 for each seller are not part of this version.
 
-## On your site
+### On your site
 
 ```antlers
 {{ events:upcoming }}
