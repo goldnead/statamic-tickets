@@ -183,8 +183,7 @@ class Refunds
 
         if ($order->status === OrderStatus::Overbooked) {
             if ($isFull) {
-                $order->forceFill(['status' => OrderStatus::Refunded])->save();
-                $this->settle($order, 'refund_failed', self::CAME_BACK);
+                $this->isRepaid($order);
             }
 
             return;
@@ -315,9 +314,27 @@ class Refunds
     {
         $order = $this->orderOf($payment);
 
-        if ($order !== null && $this->paysFor($payment, $order)) {
-            $this->void($order, $order->validTickets()->pluck('id')->all(), 'chargeback');
+        if ($order === null || ! $this->paysFor($payment, $order)) {
+            return;
         }
+
+        if ($order->status === OrderStatus::Overbooked) {
+            // A bank can take back a part. The rest is still owed.
+            $taken = (int) DB::table('payment_chargebacks')->where('payment_id', $payment->getKey())->sum('amount_cent');
+
+            if ($taken + $payment->refunded_cent >= $payment->amount_cent) {
+                $this->isRepaid($order);
+            }
+        }
+
+        $this->void($order, $order->validTickets()->pluck('id')->all(), 'chargeback');
+    }
+
+    /** An overbooked order whose money is with the buyer again. */
+    private function isRepaid(Order $order): void
+    {
+        $order->forceFill(['status' => OrderStatus::Refunded])->save();
+        $this->settle($order, 'refund_failed', self::CAME_BACK);
     }
 
     /**

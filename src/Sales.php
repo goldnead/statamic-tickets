@@ -37,10 +37,17 @@ class Sales
             DB::transaction(function () use ($sale, $attributes, $types): void {
                 // Selling writes to this row first. Holding it means the counts
                 // below do not move while they are compared.
-                $taken = $sale->exists ? Sale::query()->withoutGlobalScopes()->whereKey($sale->id)->lockForUpdate()->value('taken') : 0;
+                $held = $sale->exists ? Sale::query()->withoutGlobalScopes()->whereKey($sale->id)->lockForUpdate()->firstOrFail() : null;
+                $taken = $held->taken ?? 0;
 
                 if ($attributes['capacity'] < $taken) {
                     $this->refuse('capacity', 'below_taken', ['count' => $taken]);
+                }
+
+                // The buyers have a contract with this seller, and their money
+                // is in this seller's account.
+                if ($held !== null && (int) ($attributes['seller_id'] ?? $held->seller_id) !== (int) $held->seller_id && $held->orders()->exists()) {
+                    $this->refuse('seller_id', 'seller_fixed');
                 }
 
                 // `taken` is counted by Seats alone, never written from a form.
@@ -66,7 +73,13 @@ class Sales
     private function saveTypes(Sale $sale, array $types): void
     {
         $known = $sale->types()->get()->keyBy('uuid');
-        $hasAccount = $sale->seller()->firstOrFail()->gateway() !== null;
+        $seller = $sale->seller()->firstOrFail();
+        $hasAccount = $seller->gateway() !== null;
+
+        // The form offers only sellers of its own brand. A request can say anything.
+        if ((int) $seller->brand_id !== (int) $sale->brand_id) {
+            $this->refuse('seller_id', 'other_brand');
+        }
 
         foreach ($types as $position => $attributes) {
             $type = $known->pull($attributes['uuid'] ?? '') ?? new TicketType(['sale_id' => $sale->id]);

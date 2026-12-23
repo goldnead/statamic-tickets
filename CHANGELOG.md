@@ -6,6 +6,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Tag names, tag parameters, config keys,
 permissions and published views are part of the public API from the first release.
 
+## [0.2.0] - 2026-12-23
+
+Run `php artisan migrate` after the update.
+
+### Added
+
+- Mollie Connect: a seller connects a Mollie account of their own, and the money for their tickets goes
+  straight there. Refunds are taken from the same account. Sites can offer it from their own screens.
+- `php please tickets:accounts`, hourly: notices when Mollie has finished checking a seller, or when
+  a seller has withdrawn the access.
+
+### Changed
+
+- Requires `mollie/mollie-api-php` 3.5 (older ones refuse a refund without a description) and
+  `goldnead/statamic-payments` 1.37, which can refund on connected accounts. With `goldnead/statamic-invoices` installed it has to be 2.11 or newer: older ones write an
+  invoice in the site's name for what another seller sold.
+- The seller of a sale is fixed once somebody has ordered.
+
+### Fixed
+
+- When the server broke off right after a payment and the order did not hear of it, the reservation
+  ended a day later and the seats went back on sale. The tickets go out now with the next run of
+  `tickets:release` after the reservation time.
+- An overbooked order is done when the bank has taken all of the money back.
+- A sale could be given a seller of another brand by a request that did not come from the form.
+
 ## [0.1.0] - 2026-12-23
 
 ### Added

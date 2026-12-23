@@ -44,6 +44,19 @@ return [
     'terms_url' => null,
     'privacy_url' => null,
 
+    /*
+    | Lets sellers connect a Mollie account of their own, so that their money
+    | goes straight to them. Register an app in your Mollie dashboard with the
+    | redirect URL https://your-site.tld/tickets/mollie/callback and enter its
+    | keys here. `test` makes every payment to a connected account a test
+    | payment. Without the keys this part stays hidden.
+    */
+    'mollie' => [
+        'client_id' => env('TICKETS_MOLLIE_CLIENT_ID'),
+        'client_secret' => env('TICKETS_MOLLIE_CLIENT_SECRET'),
+        'test' => env('TICKETS_MOLLIE_TEST', false),
+    ],
+
     'cp' => [
         'per_page' => 50,
     ],

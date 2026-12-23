@@ -51,7 +51,7 @@ Then set up your payment provider as described in `statamic-payments`. Free tick
 1. **Content → Events:** create the event and its date, if they do not exist yet.
 2. **Content → Tickets → Sellers:** enter who sells. Name, address and e-mail address appear on the
    order page and in the e-mails. Turn on "The payment account of this site belongs to this seller"
-   if the account in `statamic-payments` is theirs.
+   if the account in `statamic-payments` is theirs. If not, see [Sellers and money](#sellers-and-money).
 3. **Content → Tickets → Create sale:** choose the date, enter the seats and the ticket types.
 
 The sale's screen shows two links. One is the order page for your guests. It is also written to the
@@ -72,8 +72,43 @@ The phone needs a network connection. For a hall without one, print the guest li
 A site can sell for more than one organiser. Each sale belongs to a seller, and a seller without a
 payment account can only offer free tickets. Their money never goes to the site's account instead.
 
-At the moment there is one account per site, the one in `statamic-payments`. Accounts of their own
-for each seller are not part of this version.
+If the seller is you, the account in `statamic-payments` is enough. For everybody else there is
+**Mollie Connect**: they connect a Mollie account of their own, and what a guest pays goes straight
+to them. It never passes through your account, and the site takes no fee from it.
+
+Set this up once per site:
+
+1. Create an app in your Mollie dashboard, under **Developers → Your apps**. The redirect URL is
+   `https://your-site.tld/tickets/mollie/callback`, exactly as written, with your domain.
+2. Enter the two keys Mollie shows you:
+
+```dotenv
+TICKETS_MOLLIE_CLIENT_ID=app_…
+TICKETS_MOLLIE_CLIENT_SECRET=…
+TICKETS_MOLLIE_TEST=true   # test payments only; remove it to go live
+```
+
+Then choose **⋯ → Connect Mollie account** in the list of sellers. Mollie asks the seller to log in
+and agree. Mollie checks new customers, which can take a few days. Until that is done the list says
+so, and paid tickets go on sale by themselves afterwards.
+
+The keys to a connected account are stored encrypted with your `APP_KEY`. If you change it, keep the
+old one in `APP_PREVIOUS_KEYS`, or they cannot be read any more. An account cannot be disconnected or
+swapped while it is needed: until the dates with tickets sold are over and every payment and refund is
+done. For the same reason a sale keeps its seller once somebody has ordered.
+
+`statamic-invoices` writes no invoice for these payments. The sale is the seller's, and so is the
+invoice. The revenue figures of `statamic-payments` leave them out as well.
+
+**From a screen of your own.** If sellers manage themselves on your site, send them to Mollie from
+there. Check first that the person may act for this seller:
+
+```php
+return redirect()->away(app(\Goldnead\Tickets\MollieConnect::class)->url($seller, route('my.settings')));
+```
+
+They come back to the address you give, with `success` or `error` in the session.
+`$seller->accountState()` is `site`, `ready`, `waiting`, `lost` or `none`.
 
 ### On your site
 
@@ -178,6 +213,7 @@ Payment data is kept by `statamic-payments` under its own rules.
 |---|---|
 | `php please tickets:release` | ends reservations whose time is up and refunds that came to nothing; runs every minute |
 | `php please tickets:refunds` | asks the payment provider what became of open refunds; runs hourly |
+| `php please tickets:accounts` | asks Mollie whether connected sellers can be paid; runs hourly |
 | `php please tickets:forget` | removes names from past orders; runs daily |
 
 ## Limits

@@ -7,7 +7,9 @@ use Goldnead\BrandContext\Settings\SettingsRegistry;
 use Goldnead\Events\Models\Event as CalendarEvent;
 use Goldnead\Events\Models\Occurrence;
 use Goldnead\StatamicPayments\Support\Catalogue;
+use Goldnead\StatamicPayments\Support\Gateways;
 use Goldnead\Tickets\Integrations\PersonalData;
+use Goldnead\Tickets\Support\ConnectedMollie;
 use Goldnead\Tickets\Support\Settings;
 use Illuminate\Console\Scheduling\Schedule;
 use Statamic\Facades\CP\Nav;
@@ -39,6 +41,12 @@ class ServiceProvider extends AddonServiceProvider
 
         // One instance: it carries the price of the order that is being paid.
         $this->app->singleton(BoxOffice::class);
+
+        // How payments finds the way back to a connected account, for a refund
+        // for example.
+        $this->callAfterResolving(Gateways::class, fn (Gateways $gateways) => $gateways->register(
+            ConnectedMollie::PROVIDER, fn () => new ConnectedMollie(app(MollieConnect::class)),
+        ));
     }
 
     public function boot(): void
@@ -98,6 +106,7 @@ class ServiceProvider extends AddonServiceProvider
     {
         $schedule->command('tickets:release')->everyMinute()->withoutOverlapping(10);
         $schedule->command('tickets:refunds')->hourly()->withoutOverlapping(30);
+        $schedule->command('tickets:accounts')->hourly()->withoutOverlapping(30);
         $schedule->command('tickets:forget')->daily();
     }
 }

@@ -398,6 +398,22 @@ it('gives the money of an overbooked order back', function () {
     expect($order->fresh()->status)->toBe(OrderStatus::Refunded);
 });
 
+it('is done with an overbooked order when the bank has taken all of the money back', function () {
+    $order = $this->paidOrder($this->sale(), [2]);
+    $order->tickets()->update(['status' => TicketStatus::Released]);
+    $order->forceFill(['status' => OrderStatus::Overbooked])->save();
+
+    app(Chargebacks::class)->record($order->payment(), 'chb_1', 500);
+    expect($order->fresh()->status)->toBe(OrderStatus::Overbooked);
+
+    app(Refunds::class)->done($order->fresh());
+    expect($order->fresh()->status)->toBe(OrderStatus::Overbooked);
+
+    DB::table('payment_chargebacks')->update(['amount_cent' => 3000]);
+    app(Refunds::class)->chargedBack($order->payment());
+    expect($order->fresh()->status)->toBe(OrderStatus::Refunded);
+});
+
 it('follows a full refund from the payments screen', function () {
     $sale = $this->sale();
     $order = $this->paidOrder($sale, [2]);

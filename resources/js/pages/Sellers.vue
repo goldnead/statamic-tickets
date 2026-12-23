@@ -25,6 +25,13 @@ function destroy() {
     router.delete(deleting.value);
     deleting.value = null;
 }
+
+const disconnecting = ref(null);
+
+function disconnect() {
+    router.delete(disconnecting.value);
+    disconnecting.value = null;
+}
 </script>
 
 <template>
@@ -71,11 +78,20 @@ function destroy() {
                 <template #cell-name="{ row }">
                     <Link :href="row.editUrl">{{ row.name }}</Link>
                 </template>
-                <template #cell-account="{ row }">
-                    {{ row.account ? __('tickets::cp.account_yes') : __('tickets::cp.account_no') }}
-                </template>
                 <template #prepended-row-actions="{ row }">
                     <DropdownItem :text="__('tickets::cp.edit')" icon="edit" :href="row.editUrl" />
+                    <DropdownItem
+                        v-if="row.connectUrl"
+                        :text="__('tickets::cp.mollie.connect')"
+                        icon="link"
+                        @click="router.post(row.connectUrl)"
+                    />
+                    <DropdownItem
+                        v-if="row.disconnectUrl"
+                        :text="__('tickets::cp.mollie.disconnect')"
+                        icon="x-square"
+                        @click="disconnecting = row.disconnectUrl"
+                    />
                     <DropdownItem
                         v-if="row.deleteUrl"
                         :text="__('tickets::cp.delete')"
@@ -95,6 +111,15 @@ function destroy() {
             danger
             @update:open="(open) => open || (deleting = null)"
             @confirm="destroy"
+        />
+        <ConfirmationModal
+            :open="disconnecting !== null"
+            :title="__('tickets::cp.mollie.disconnect')"
+            :body-text="__('tickets::cp.mollie.disconnect_confirm')"
+            :button-text="__('tickets::cp.mollie.disconnect')"
+            danger
+            @update:open="(open) => open || (disconnecting = null)"
+            @confirm="disconnect"
         />
     </div>
 </template>

@@ -244,6 +244,21 @@ it('keeps the seats of somebody who paid while the time ran out', function () {
     expect($this->lastOrder()->status)->toBe(OrderStatus::Paid)->and($sale->fresh()->taken)->toBe(2);
 });
 
+it('hands the tickets out later when the server broke off after the payment', function (array $payment) {
+    $sale = $this->sale();
+    $this->order($sale, [2]);
+    $this->lastOrder()->payment()->update(['status' => Payment::STATUS_PAID, 'paid_at' => now()] + $payment);
+
+    $this->travel(26)->hours();
+    $this->artisan('tickets:release')->assertSuccessful();
+
+    expect($this->lastOrder()->status)->toBe(OrderStatus::Paid)
+        ->and($this->lastOrder()->validTickets()->count())->toBe(2)->and($sale->fresh()->taken)->toBe(2);
+})->with([
+    'before payments noted the delivery' => [['fulfilled_at' => null]],
+    'after it did' => [['fulfilled_at' => now()]],
+]);
+
 it('waits for a payment nobody can close, but not for ever', function () {
     $sale = $this->sale();
     $this->order($sale, [2]);

@@ -15,6 +15,7 @@ use Goldnead\Tickets\Jobs\SendTickets;
 use Goldnead\Tickets\Models\Order;
 use Goldnead\Tickets\Models\Sale;
 use Goldnead\Tickets\Models\Ticket;
+use Goldnead\Tickets\Support\ConnectedMollie;
 use Goldnead\Tickets\Support\Quote;
 use Goldnead\Tickets\Support\Seats;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -142,7 +143,10 @@ class BoxOffice
             return $url;
         }
 
-        $gateway = $quote->sale->seller->gateway();
+        // Read again: from the order on, a sale keeps its seller. The quote may
+        // be older than the last change.
+        $seller = $order->sale->seller;
+        $gateway = $seller->gateway();
 
         if ($quote->totalCent > 0 && $gateway === null) {
             $this->release($order);
@@ -169,7 +173,12 @@ class BoxOffice
                 $products,
                 ['email' => $order->email, 'name' => $order->name],
                 $order->url(),
-                details: ['meta' => ['ticket_order' => $order->uuid]],
+                details: ['meta' => ['ticket_order' => $order->uuid] + ($gateway instanceof ConnectedMollie ? [
+                    // Whose account it is, for as long as the payment exists.
+                    'ticket_seller' => $seller->id,
+                    // Not a sale of this site: statamic-invoices writes no invoice in its name.
+                    'sold_by' => $seller->name,
+                ] : [])],
                 cancelUrl: $quote->sale->url(['t' => $quote->query()]),
             );
         } catch (Throwable $e) {
@@ -337,6 +346,12 @@ class BoxOffice
             }
 
             if (! $closed) {
+                // Paid, and the server broke off before the order heard of it.
+                // Without this the seats would go to somebody else.
+                if ($order->refresh()->status === OrderStatus::Held && $payment->isPaid() && $payment->charged_back_at === null && $payment->refunded_cent < $payment->amount_cent) {
+                    $this->confirm($payment);
+                }
+
                 // Paid in the meantime, or still open.
                 return $order->refresh()->status !== OrderStatus::Held;
             }

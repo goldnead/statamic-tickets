@@ -1,6 +1,7 @@
 <?php
 
 use Goldnead\Tickets\Http\Controllers\DoorController;
+use Goldnead\Tickets\Http\Controllers\MollieController;
 use Goldnead\Tickets\Http\Controllers\OrderController;
 use Goldnead\Tickets\Http\Controllers\SaleController;
 use Illuminate\Support\Facades\Route;
@@ -12,6 +13,15 @@ use Illuminate\Support\Facades\Route;
 */
 Route::prefix(trim((string) config('tickets.route_prefix', 'tickets'), '/'))->name('tickets.')->group(function () {
     $uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
+
+    // All the names Laravel and a site may know it by; excluding a subclass does
+    // not exclude its parent.
+    $csrf = [
+        'App\Http\Middleware\VerifyCsrfToken',
+        'Illuminate\Foundation\Http\Middleware\VerifyCsrfToken',
+        'Illuminate\Foundation\Http\Middleware\ValidateCsrfToken',
+        'Illuminate\Foundation\Http\Middleware\PreventRequestForgery',
+    ];
 
     Route::get('sale/{ticketSale}', [SaleController::class, 'show'])->where('ticketSale', $uuid)->name('sale');
     Route::post('sale/{ticketSale}', [SaleController::class, 'order'])->where('ticketSale', $uuid)
@@ -27,14 +37,7 @@ Route::prefix(trim((string) config('tickets.route_prefix', 'tickets'), '/'))->na
     */
     Route::prefix('door/{ticketSale}/{version}')->where(['ticketSale' => $uuid, 'version' => '[0-9]+'])
         ->middleware('signed:relative')
-        ->withoutMiddleware([
-            // All the names Laravel and a site may know it by; excluding a
-            // subclass does not exclude its parent.
-            'App\Http\Middleware\VerifyCsrfToken',
-            'Illuminate\Foundation\Http\Middleware\VerifyCsrfToken',
-            'Illuminate\Foundation\Http\Middleware\ValidateCsrfToken',
-            'Illuminate\Foundation\Http\Middleware\PreventRequestForgery',
-        ])
+        ->withoutMiddleware($csrf)
         ->group(function () {
             Route::get('/', [DoorController::class, 'show'])->name('door');
             Route::post('scan', [DoorController::class, 'scan'])->middleware('throttle:240,1')->name('door.scan');
@@ -42,6 +45,11 @@ Route::prefix(trim((string) config('tickets.route_prefix', 'tickets'), '/'))->na
             Route::post('admit', [DoorController::class, 'admit'])->middleware('throttle:240,1')->name('door.admit');
             Route::post('undo', [DoorController::class, 'undo'])->middleware('throttle:120,1')->name('door.undo');
         });
+
+    // Registered at Mollie as the redirect URL, letter by letter.
+    Route::get('mollie/callback', [MollieController::class, 'callback'])->name('mollie.callback');
+    Route::post('mollie/webhook/{ticketSeller}', [MollieController::class, 'webhook'])->where('ticketSeller', $uuid)
+        ->withoutMiddleware($csrf)->name('mollie.webhook');
 
     // A file of its own and not a script tag: a site with a content security
     // policy allows scripts from itself, but none inside the page.
