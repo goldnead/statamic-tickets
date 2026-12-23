@@ -32,8 +32,9 @@
                 <li>
                     <span class="grow">{{ $line['quantity'] }} × {{ $line['type']->name }}
                         @if ($line['type']->description)<small>{{ $line['type']->description }}</small>@endif
+                        @if ($line['quantity'] > 1 && $line['type']->price_cent > 0)<small>{{ __('tickets::public.each', ['price' => $line['type']->price()]) }}</small>@endif
                     </span>
-                    <span class="num">{{ $line['type']->price() }}</span>
+                    <span class="num">{{ $quote->lineTotal($line) }}</span>
                 </li>
             @endforeach
         </ul>

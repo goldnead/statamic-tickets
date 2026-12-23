@@ -265,6 +265,9 @@ class SaleController extends Controller
     {
         $valid = $order->tickets->where('status', TicketStatus::Valid);
         $refunding = $order->tickets->whereNotNull('refund_requested_at')->isNotEmpty();
+        $refunded = $order->status === OrderStatus::Refunded
+            ? $order->total_cent
+            : (int) $order->tickets->where('cancel_reason', 'refunded')->sum('price_cent');
 
         [$label, $color] = match (true) {
             // Somebody has to look at these two.
@@ -284,6 +287,7 @@ class SaleController extends Controller
                 ->countBy(fn (Ticket $ticket) => $ticket->type->name)->map(fn (int $count, string $name) => $count.' × '.$name)->join(', '),
             'checked_in' => $valid->whereNotNull('checked_in_at')->count(),
             'total_cent' => $order->total(),
+            'refunded' => $refunded === 0 ? null : __('tickets::cp.refunded', ['amount' => Money::display($refunded, $order->currency)]),
             'created_at' => $order->created_at?->copy()->setTimezone($order->sale->occurrence->effectiveTimezone())->format('d.m.Y H:i'),
             'status' => $label,
             'color' => $color,

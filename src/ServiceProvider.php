@@ -55,6 +55,7 @@ class ServiceProvider extends AddonServiceProvider
     public function bootAddon(): void
     {
         $this->loadMigrationsFrom(__DIR__.'/../database/migrations');
+        $this->publishes([__DIR__.'/../resources/views' => resource_path('views/vendor/tickets')], 'tickets-views');
 
         // Statamic deletes a date without asking anybody. The database refuses
         // when tickets hang on it; this says why, before it comes to that.
@@ -66,6 +67,10 @@ class ServiceProvider extends AddonServiceProvider
             ->icon('media-ticket')
             ->route('tickets.index')
             ->can('view tickets')
+            // Core marks an item with children only on its own address. One that
+            // has been a child is marked on everything below it, and with the
+            // mark come the breadcrumbs of a single sale.
+            ->isChild(true)->isChild(false)
             ->children([
                 $nav->item(__('tickets::cp.sellers'))->route('tickets.sellers.index')->can('manage tickets'),
             ]));

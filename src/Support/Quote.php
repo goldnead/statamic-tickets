@@ -91,6 +91,14 @@ final class Quote
         return $this->totalCent === 0 ? __('tickets::public.free') : Money::display($this->totalCent, self::currency());
     }
 
+    /** @param array{type: TicketType, quantity: int} $line */
+    public function lineTotal(array $line): string
+    {
+        $cent = $line['type']->price_cent * $line['quantity'];
+
+        return $cent === 0 ? __('tickets::public.free') : Money::display($cent, self::currency());
+    }
+
     /** @return array<int, int> type id => number */
     public function quantities(): array
     {

@@ -3,6 +3,7 @@
 namespace Goldnead\Tickets\Models;
 
 use Goldnead\StatamicPayments\Support\Money;
+use Goldnead\Tickets\Support\Seats;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
@@ -53,7 +54,7 @@ class TicketType extends Model
         return $this->belongsTo(Sale::class)->withoutGlobalScopes();
     }
 
-    /** What is left of this type, the room included. For display; {@see \Goldnead\Tickets\Support\Seats} decides. */
+    /** What is left of this type, the room included. For display; {@see Seats} decides. */
     public function free(): int
     {
         $room = $this->sale->free();

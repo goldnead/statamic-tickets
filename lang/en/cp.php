@@ -108,6 +108,7 @@ return [
         'paid' => 'paid',
         'released' => 'not paid',
         'overbooked' => 'overbooked, please refund',
+        'refunded' => 'refunded',
     ],
     'ticket_status' => [
         'held' => 'reserved',
@@ -123,6 +124,7 @@ return [
     'checked_in' => 'Checked in',
     'erased' => 'Name erased',
     'not_mailed' => 'E-mail missing',
+    'refunded' => ':amount of it refunded',
     'refund_open' => 'Refund unclear',
     'all_cancelled' => 'cancelled',
     'inactive' => 'not offered',
@@ -135,7 +137,6 @@ return [
     'door_renew_confirm' => 'The current link stops working. Everybody at the door needs the new one.',
     'door_renewed' => 'New check-in link created',
     'orders' => 'Orders',
-    'no_orders' => 'No orders yet.',
     'open_order' => 'Open order',
     'download_guests' => 'Guest list as CSV',
 

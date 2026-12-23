@@ -2,6 +2,7 @@
 
 namespace Goldnead\Tickets\Http\Controllers\Cp;
 
+use Goldnead\Events\Support\Setup;
 use Goldnead\Tickets\Models\Seller;
 use Goldnead\Tickets\Support\Forms;
 use Illuminate\Contracts\Support\Responsable;
@@ -17,6 +18,10 @@ class SellerController extends Controller
 {
     public function index(): Response
     {
+        if ($setup = Setup::guard(__('tickets::cp.sellers'), 'ticket_sellers', 'ticket_sales')) {
+            return $setup;
+        }
+
         return Inertia::render('tickets::Sellers', [
             'sellers' => Seller::query()->withCount('sales')->orderBy('name')->get()->map(fn (Seller $seller) => [
                 'id' => $seller->id,

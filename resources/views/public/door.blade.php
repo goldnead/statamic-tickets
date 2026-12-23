@@ -18,7 +18,7 @@
         #count small { display: block; font-size: .8rem; font-weight: 400; color: #a1a1aa; }
         #camera { position: relative; margin: 1rem 0; aspect-ratio: 1; background: #1c1c1f; border-radius: 14px; overflow: hidden; display: grid; place-items: center; }
         #camera video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-        #camera[data-on] button { display: none; }
+        #camera[data-on] #start { display: none; }
         #camera[data-on]::after { content: ''; position: absolute; inset: 18%; border: 3px solid rgb(255 255 255 / .8); border-radius: 14px; }
         /* The answer lies over the picture: whoever stands at the door looks
            there anyway. Colour, word and size all say the same. */
@@ -31,6 +31,7 @@
         #answer[data-result=unknown], #answer[data-result=other_date], #answer[data-result=cancelled], #answer[data-result=offline] { background: #b91c1c; }
         button { font: inherit; font-weight: 600; min-height: 48px; padding: .6rem 1.1rem; border-radius: 10px; border: 1px solid #52525b; background: #27272a; color: inherit; cursor: pointer; }
         button.go { background: #f4f4f5; color: #101012; border-color: #f4f4f5; }
+        li button:disabled { opacity: .45; }
         :focus-visible { outline: 3px solid #fbbf24; outline-offset: 2px; }
         label { display: block; font-weight: 600; margin-bottom: .35rem; }
         input { width: 100%; font: inherit; min-height: 48px; padding: .6rem .8rem; border-radius: 10px; border: 1px solid #71717a; background: #1c1c1f; color: inherit; }

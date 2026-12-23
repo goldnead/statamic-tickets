@@ -10,7 +10,10 @@ use Statamic\Http\Controllers\CP\ActionController;
 /** The row menu and the bulk bar of the order listing. Everything but the lookup is core's. */
 class OrderActionController extends ActionController
 {
-    /** @return Collection<int, Order> */
+    /**
+     * @param  array<int, int|string>|Collection<int, int|string>  $items
+     * @return Collection<int, Order>
+     */
     protected function getSelectedItems($items, $context)
     {
         $ids = collect($items)->unique();

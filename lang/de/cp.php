@@ -108,6 +108,7 @@ return [
         'paid' => 'bezahlt',
         'released' => 'nicht bezahlt',
         'overbooked' => 'überbucht, bitte erstatten',
+        'refunded' => 'erstattet',
     ],
     'ticket_status' => [
         'held' => 'reserviert',
@@ -123,6 +124,7 @@ return [
     'checked_in' => 'Eingelassen',
     'erased' => 'Name gelöscht',
     'not_mailed' => 'E-Mail fehlt',
+    'refunded' => 'davon :amount erstattet',
     'refund_open' => 'Erstattung unklar',
     'all_cancelled' => 'storniert',
     'inactive' => 'nicht im Angebot',
@@ -135,7 +137,6 @@ return [
     'door_renew_confirm' => 'Der bisherige Link gilt dann nicht mehr. Alle am Einlass brauchen den neuen.',
     'door_renewed' => 'Neuer Einlass-Link erzeugt',
     'orders' => 'Bestellungen',
-    'no_orders' => 'Noch keine Bestellungen.',
     'open_order' => 'Bestellung öffnen',
     'download_guests' => 'Gästeliste als CSV',
 

@@ -6,7 +6,6 @@ use Goldnead\BrandContext\Scopes\BrandScope;
 use Goldnead\Tickets\Door;
 use Goldnead\Tickets\Models\Sale;
 use Goldnead\Tickets\Models\Ticket;
-use Goldnead\Tickets\Support\Page;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;

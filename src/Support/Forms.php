@@ -8,6 +8,7 @@ use Goldnead\StatamicPayments\Support\Money;
 use Goldnead\Tickets\Models\Sale;
 use Goldnead\Tickets\Models\Seller;
 use Goldnead\Tickets\Models\TicketType;
+use Goldnead\Tickets\Sales;
 use Illuminate\Support\Arr;
 use Statamic\Facades\Blueprint;
 use Statamic\Fields\Blueprint as BlueprintInstance;
@@ -94,7 +95,7 @@ class Forms
 
     /**
      * @param  array<string, mixed>  $values  as the form returns them
-     * @return array{array<string, mixed>, list<array<string, mixed>>} what {@see \Goldnead\Tickets\Sales::save()} takes
+     * @return array{array<string, mixed>, list<array<string, mixed>>} what {@see Sales::save()} takes
      */
     public static function saleAttributes(array $values): array
     {
