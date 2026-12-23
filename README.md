@@ -92,12 +92,13 @@ Then choose **⋯ → Connect Mollie account** in the list of sellers. Mollie as
 and agree. Mollie checks new customers, which can take a few days. Until that is done the list says
 so, and paid tickets go on sale by themselves afterwards.
 
-The keys to a connected account are stored encrypted with your `APP_KEY`. If that key changes,
-sellers have to connect again. An account cannot be disconnected or swapped while tickets for a date
-to come have been paid into it, because refunds are taken from there.
+The keys to a connected account are stored encrypted with your `APP_KEY`. If you change it, keep the
+old one in `APP_PREVIOUS_KEYS`, or they cannot be read any more. An account cannot be disconnected or
+swapped while it is needed: until the dates with tickets sold are over and every payment and refund is
+done. For the same reason a sale keeps its seller once somebody has ordered.
 
-`statamic-invoices` writes no invoice for these payments from version 2.11 on. The sale is the
-seller's, and so is the invoice.
+`statamic-invoices` writes no invoice for these payments. The sale is the seller's, and so is the
+invoice. The revenue figures of `statamic-payments` leave them out as well.
 
 **From a screen of your own.** If sellers manage themselves on your site, send them to Mollie from
 there. Check first that the person may act for this seller:

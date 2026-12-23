@@ -26,10 +26,13 @@
         "bacon/bacon-qr-code": "^3.0",
         "goldnead/statamic-brand-context": "^1.27",
         "goldnead/statamic-events": "^2.9.3",
-        "goldnead/statamic-payments": "^1.36",
+        "goldnead/statamic-payments": "^1.37",
         "laravel/framework": "^12.40|^13.0",
         "mollie/mollie-api-php": "^3.0",
         "statamic/cms": "^6.0"
+    },
+    "conflict": {
+        "goldnead/statamic-invoices": "<2.11"
     },
     "require-dev": {
         "goldnead/statamic-accounts": "^0.6",

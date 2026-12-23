@@ -17,7 +17,14 @@ permissions and published views are part of the public API from the first releas
 
 ### Changed
 
-- Requires `mollie/mollie-api-php` 3 and a `statamic-payments` that can refund on connected accounts.
+- Requires `mollie/mollie-api-php` 3 and `goldnead/statamic-payments` 1.37, which can refund on connected
+  accounts. With `goldnead/statamic-invoices` installed it has to be 2.11 or newer: older ones write an
+  invoice in the site's name for what another seller sold.
+- The seller of a sale is fixed once somebody has ordered.
+
+### Fixed
+
+- A sale could be given a seller of another brand by a request that did not come from the form.
 
 ## [0.1.0] - 2026-12-23
 

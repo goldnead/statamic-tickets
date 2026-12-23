@@ -203,6 +203,9 @@ it('keeps the sales of two brands apart', function () {
             'action' => 'tickets_cancel', 'selections' => [$order->id], 'values' => [], 'context' => [],
         ])->assertNotFound();
         $this->get(cp_route('tickets.sellers.edit', ['ticketSeller' => $theirs->seller_id]))->assertNotFound();
+        // The form does not offer the other brand's sellers, but it could be sent.
+        $this->postJson(cp_route('tickets.store'), saleForm(['occurrence_id' => $this->date()->id, 'seller_id' => $theirs->seller_id]))
+            ->assertUnprocessable()->assertJsonValidationErrors('seller_id');
     });
 
     expect($this->provider->refunds)->toBe([]);

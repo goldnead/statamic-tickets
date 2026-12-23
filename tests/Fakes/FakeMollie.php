@@ -149,7 +149,10 @@ class FakeMollie
             return $this->payment($id);
         }
 
-        if (($this->payments[$path[1]]['account'] ?? null) !== $account) {
+        // Test payments and real ones do not know each other either.
+        $isTest = (bool) ($payload['testmode'] ?? $request->query()->get('testmode') ?? false);
+
+        if (($this->payments[$path[1]]['account'] ?? null) !== $account || ($this->payments[$path[1]]['payload']['testmode'] ?? false) !== $isTest) {
             return MockResponse::notFound('No payment exists with token '.$path[1].'.');
         }
 

@@ -76,10 +76,17 @@ class SellerController extends Controller
 
         abort_if($seller->getAttribute('sales_count') > 0, 409);
 
-        $connect->disconnect($seller);
+        $back = redirect()->to(cp_route('tickets.sellers.index'));
+
+        try {
+            $connect->disconnect($seller);
+        } catch (MollieRefused $e) {
+            return $back->with('error', $e->getMessage());
+        }
+
         $seller->delete();
 
-        return redirect()->to(cp_route('tickets.sellers.index'))->with('success', __('tickets::cp.seller_deleted'));
+        return $back->with('success', __('tickets::cp.seller_deleted'));
     }
 
     /** Off to Mollie, where the seller agrees. */

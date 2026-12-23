@@ -1,14 +1,19 @@
 <?php
 
 use Goldnead\StatamicPayments\Models\Payment;
+use Goldnead\Tickets\BoxOffice;
 use Goldnead\Tickets\Enums\OrderStatus;
+use Goldnead\Tickets\Exceptions\MollieRefused;
 use Goldnead\Tickets\Exceptions\OrderRefused;
 use Goldnead\Tickets\Models\Order;
+use Goldnead\Tickets\Models\Sale;
 use Goldnead\Tickets\Models\Seller;
 use Goldnead\Tickets\MollieConnect;
 use Goldnead\Tickets\Refunds;
+use Goldnead\Tickets\Sales;
 use Goldnead\Tickets\Support\ConnectedMollie;
 use Goldnead\Tickets\Tests\Fakes\FakeMollie;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 beforeEach(function () {
@@ -119,6 +124,12 @@ it('makes test payments when the site is in test mode, even before Mollie is don
     $this->order($this->sale(['seller_id' => ($this->choir)('Neu')->id]), [1]);
 
     expect($this->mollie->payments[$this->mollie->lastId()]['payload']['testmode'])->toBeTrue();
+
+    // And asks about them in the same mode, or Mollie would not know them.
+    ($this->mollieSays)('paid')->assertOk();
+    app(Refunds::class)->cancel($this->lastOrder());
+
+    expect($this->lastOrder()->validTickets()->count())->toBe(0)->and($this->mollie->refunds)->toHaveCount(1);
 });
 
 it('gives the seats back when the payment runs out', function () {
@@ -265,6 +276,118 @@ it('keeps the account while it may be needed for a refund', function () {
     $this->travel(2)->months();
     $disconnect()->assertSessionHas('success');
     expect($seller->fresh()->mollie)->toBeNull()->and($this->mollie->revoked)->toBe(['refresh-Klangfarben']);
+});
+
+it('keeps the account as long as money is on its way, however long ago the date was', function (Closure $trouble) {
+    $seller = ($this->choir)();
+    $sale = $this->sale(['seller_id' => $seller->id]);
+    $this->order($sale, [2]);
+    $trouble->call($this, $sale);
+    $this->travel(20)->days();
+
+    expect(fn () => app(MollieConnect::class)->disconnect($seller->fresh()))->toThrow(__('tickets::cp.mollie.in_use'));
+    expect(fn () => app(MollieConnect::class)->connect($seller->fresh(), 'code-Nebenan'))->toThrow(MollieRefused::class);
+    expect($this->mollie->revoked)->toBe([]);
+})->with([
+    'called off and not refunded' => [function (Sale $sale) {
+        ($this->mollieSays)('paid');
+        $sale->occurrence->update(['starts_at' => now()->addDay()]);
+        $sale->occurrence->cancel();
+    }],
+    'paid twice' => [function (Sale $sale) {
+        ($this->mollieSays)('paid');
+        $sale->occurrence->update(['starts_at' => now()->addDay()]);
+        $this->lastOrder()->flag('paid_twice');
+    }],
+    'a refund that is not through' => [function (Sale $sale) {
+        ($this->mollieSays)('paid');
+        $sale->occurrence->update(['starts_at' => now()->addDay()]);
+        $this->lastOrder()->tickets()->update(['refund_requested_at' => now()]);
+    }],
+    'a bank transfer after the seats were let go' => [function (Sale $sale) {
+        $sale->occurrence->update(['starts_at' => now()->addDay()]);
+        app(BoxOffice::class)->release($this->lastOrder());
+    }],
+]);
+
+it('keeps the seller of a sale once somebody has ordered', function () {
+    $mine = ($this->choir)();
+    $other = ($this->choir)('Nebenan');
+    $sale = $this->sale(['seller_id' => $mine->id]);
+    $save = fn (Seller $seller) => app(Sales::class)->save($sale->fresh(), ['seller_id' => $seller->id, 'capacity' => 100],
+        $sale->types->map(fn ($type) => $type->only('uuid', 'name', 'price_cent'))->all());
+
+    $save($other);
+    $save($mine);
+    $this->order($sale, [1]);
+
+    expect(fn () => $save($other))->toThrow(__('tickets::cp.refused.seller_fixed'));
+    expect($save($mine)->seller_id)->toBe($mine->id);
+});
+
+it('goes by the payment and not by the sale when it looks whose money it is', function () {
+    $this->signIn();
+    $seller = ($this->choir)();
+    $sale = $this->sale(['seller_id' => $seller->id]);
+    $this->order($sale, [1]);
+    ($this->mollieSays)('paid');
+    // The buyer's request had read the sale before somebody changed it.
+    $sale->update(['seller_id' => $this->seller()->id]);
+
+    $this->delete(cp_route('tickets.sellers.destroy', ['ticketSeller' => $seller->id]))
+        ->assertRedirect()->assertSessionHas('error', __('tickets::cp.mollie.in_use'));
+
+    expect($seller->fresh()->accountState())->toBe('ready')->and($this->mollie->revoked)->toBe([]);
+});
+
+it('tells Mollie the right address on a site in a folder', function (?string $configured, string $expected) {
+    config()->set('statamic-payments.webhook_url', $configured);
+    $sale = $this->sale(['seller_id' => ($this->choir)()->id]);
+    app('url')->setRequest(Request::create('https://choir.test/shop/index.php/x', server: [
+        'SCRIPT_NAME' => '/shop/index.php', 'SCRIPT_FILENAME' => '/var/www/shop/index.php', 'PHP_SELF' => '/shop/index.php/x',
+    ]));
+
+    $this->order($sale, [1]);
+
+    expect($this->mollie->payments[$this->mollie->lastId()]['payload']['webhookUrl'])
+        ->toBe($expected.'/tickets/mollie/webhook/'.$sale->seller->uuid);
+})->with([
+    'its own' => [null, 'https://choir.test/shop/index.php'],
+    'a tunnel' => ['https://tunnel.test/deep/!/statamic-payments/webhook', 'https://tunnel.test/deep'],
+    'something else' => ['https://tunnel.test/in', 'https://tunnel.test'],
+]);
+
+it('lets Mollie call again when the trouble is on this side', function () {
+    $seller = ($this->choir)();
+    $this->order($this->sale(['seller_id' => $seller->id]), [1]);
+    // Stored with an APP_KEY that is gone.
+    DB::table('ticket_sellers')->where('id', $seller->id)->update(['mollie' => 'not-readable']);
+
+    ($this->mollieSays)('paid')->assertServiceUnavailable();
+});
+
+it('does not bring half an account back when it is disconnected during a check', function () {
+    $seller = ($this->choir)();
+    $checked = $seller->fresh();
+    app(MollieConnect::class)->disconnect($seller);
+
+    app(MollieConnect::class)->check($checked);
+
+    expect($seller->fresh()->accountState())->toBe('none');
+});
+
+it('notices at the first refused sale that the access is gone', function () {
+    $seller = ($this->choir)();
+    $sale = $this->sale(['seller_id' => $seller->id]);
+    $this->mollie->accounts['Klangfarben']['revoked'] = true;
+    $this->mollie->forgetKeys();
+
+    foreach (['ready', 'lost'] as $i => $state) {
+        expect(fn () => $this->order($sale, [1], 'browser-'.$i))->toThrow(Exception::class);
+        expect($seller->fresh()->accountState())->toBe($state);
+    }
+
+    expect($sale->fresh()->taken)->toBe(0);
 });
 
 it('lets only those who manage sales connect an account', function () {

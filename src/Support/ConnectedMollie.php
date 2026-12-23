@@ -8,6 +8,7 @@ use Goldnead\StatamicPayments\Support\CheckoutSession;
 use Goldnead\StatamicPayments\Support\RemotePayment;
 use Goldnead\Tickets\Models\Seller;
 use Goldnead\Tickets\MollieConnect;
+use Illuminate\Support\Str;
 use LogicException;
 use Mollie\Api\MollieApiClient;
 use RuntimeException;
@@ -22,9 +23,6 @@ use RuntimeException;
 class ConnectedMollie extends MollieGateway
 {
     public const PROVIDER = 'mollie-connect';
-
-    /** Whose key the client has right now. */
-    private ?Seller $signedIn = null;
 
     /** @param Seller|null $seller Null: whoever the payment in question belongs to. */
     public function __construct(private MollieConnect $connect, private ?Seller $seller = null)
@@ -63,9 +61,13 @@ class ConnectedMollie extends MollieGateway
         unset($payload['method']);
 
         // Mollie sends only the id of the payment. The address says whose it is.
-        // Host and port stay as configured, for a site behind a tunnel.
-        if (isset($payload['webhookUrl']) && preg_match('#^https?://[^/]+#', $payload['webhookUrl'], $host) === 1) {
-            $payload['webhookUrl'] = $host[0].route('tickets.mollie.webhook', ['ticketSeller' => $seller->uuid], false);
+        // What comes before the path stays: a tunnel, or the folder of the site.
+        $url = $payload['webhookUrl'] ?? '';
+        $path = strpos($url, route('statamic-payments.webhook', [], false));
+        $base = $path === false ? Str::match('#^https?://[^/]+#', $url) : substr($url, 0, $path);
+
+        if ($base !== '') {
+            $payload['webhookUrl'] = $base.route('tickets.mollie.webhook', ['ticketSeller' => $seller->uuid], false);
         }
 
         return parent::createPayment($payload);
@@ -107,17 +109,12 @@ class ConnectedMollie extends MollieGateway
         return parent::refundsFor($target, $includeUnsettled);
     }
 
-    protected function keyRejected(string $providerId, int $status): void
-    {
-        if ($this->signedIn !== null) {
-            $this->connect->distrust($this->signedIn);
-        }
-    }
+    /** Not the key of this site, so nobody is told to check that one. {@see MollieConnect::signIn()} gets a new one. */
+    protected function keyRejected(string $providerId, int $status): void {}
 
     private function signIn(Seller $seller): void
     {
-        $this->signedIn = $seller;
-        $this->client = $this->connect->client($this->connect->key($seller));
+        $this->client = $this->connect->signIn($seller);
     }
 
     /** @return Payment|null the payment here with this id at Mollie */

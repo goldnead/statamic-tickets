@@ -2,10 +2,12 @@
 
 namespace Goldnead\Tickets;
 
+use Goldnead\Events\Enums\OccurrenceStatus;
 use Goldnead\Events\Models\Occurrence;
 use Goldnead\StatamicPayments\Models\Payment;
 use Goldnead\StatamicPayments\Support\ProviderUnavailable;
 use Goldnead\Tickets\Enums\OrderStatus;
+use Goldnead\Tickets\Enums\TicketStatus;
 use Goldnead\Tickets\Exceptions\MollieRefused;
 use Goldnead\Tickets\Models\Order;
 use Goldnead\Tickets\Models\Sale;
@@ -19,6 +21,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Mollie\Api\Exceptions\MollieException;
 use Mollie\Api\MollieApiClient;
 use Throwable;
 
@@ -144,7 +147,37 @@ class MollieConnect
      */
     public function check(Seller $seller): void
     {
-        $this->remember($seller, $this->look($this->client($this->key($seller))));
+        $this->remember($seller, $this->look($this->signIn($seller)));
+    }
+
+    /**
+     * Mollie, with the key of this seller.
+     *
+     * @throws ProviderUnavailable
+     */
+    public function signIn(Seller $seller): MollieApiClient
+    {
+        try {
+            $client = $this->client($this->key($seller));
+        } catch (ProviderUnavailable $e) {
+            throw $e;
+        } catch (Throwable $e) {
+            // Trouble on this side: a key that cannot be read, a busy database.
+            // It says nothing about the payment, so Mollie has to call again.
+            report($e);
+
+            throw new ProviderUnavailable("statamic-tickets: seller {$seller->id} could not be signed in at Mollie.", 0, $e);
+        }
+
+        // Refused although it should still work: the seller has withdrawn the
+        // access. Asking for a new key next time brings that to light.
+        $client->middleware()->onFatal(function (MollieException $e) use ($seller): void {
+            if ($e->getCode() === 401) {
+                $this->remember($seller, ['expires_at' => 0]);
+            }
+        });
+
+        return $client;
     }
 
     /**
@@ -196,13 +229,7 @@ class MollieConnect
         return $key ?? throw new ProviderUnavailable("statamic-tickets: seller {$seller->id} has no working connection to Mollie.");
     }
 
-    /** The key was refused although it should still work. The next request gets a new one. */
-    public function distrust(Seller $seller): void
-    {
-        $this->remember($seller, ['expires_at' => 0]);
-    }
-
-    public function client(string $key): MollieApiClient
+    private function client(string $key): MollieApiClient
     {
         return app(MollieApiClient::class)->setAccessToken($key)->test($this->isTest());
     }
@@ -227,16 +254,33 @@ class MollieConnect
         ];
     }
 
-    /** Whether money for a date still to come, or money to give back, lies in the connected account. */
+    /**
+     * Whether money may still arrive in the connected account or have to go back from it.
+     *
+     * Asks the payments whose it is. A sale only says who sells now.
+     */
     private function isInUse(Seller $seller): bool
     {
-        return Order::query()
-            ->whereIn('payment_id', Payment::query()->withoutGlobalScopes()->where('provider', ConnectedMollie::PROVIDER)->select('id'))
-            ->whereIn('sale_id', Sale::query()->withoutGlobalScopes()->where('seller_id', $seller->id)->select('id'))
-            ->where(fn ($query) => $query->where('status', OrderStatus::Overbooked->value)->orWhere(fn ($query) => $query
-                ->whereIn('status', [OrderStatus::Held->value, OrderStatus::Paid->value])
-                ->whereIn('sale_id', Sale::query()->withoutGlobalScopes()->whereIn('occurrence_id', Occurrence::query()->withoutGlobalScopes()
-                    ->where('starts_at', '>', Order::now()->subDay())->select('id'))->select('id'))))
+        $payments = Payment::query()->withoutGlobalScopes()
+            ->where('provider', ConnectedMollie::PROVIDER)->where('meta->ticket_seller', $seller->id);
+
+        // A bank transfer stays open for 12 (+2) days, long after its seats are
+        // back on sale: https://docs.mollie.com/docs/bank-transfer
+        if ((clone $payments)->whereIn('status', [Payment::STATUS_INITIATED, Payment::STATUS_OPEN])->where('created_at', '>', now()->subDays(30))->exists()) {
+            return true;
+        }
+
+        // Tickets that can still be used, or that were for nothing.
+        $dates = Occurrence::query()->withoutGlobalScopes()
+            ->where('starts_at', '>', Order::now()->subDay())->orWhere('status', OccurrenceStatus::Cancelled->value);
+        $sales = Sale::query()->withoutGlobalScopes()->whereIn('occurrence_id', $dates->select('id'));
+
+        return Order::query()->whereIn('payment_id', $payments->select('id'))->where(fn ($query) => $query
+            ->where('status', OrderStatus::Overbooked->value)
+            // Every problem but this one is about money.
+            ->orWhere('problem', '!=', 'not_told')
+            ->orWhereHas('tickets', fn ($query) => $query->where('status', TicketStatus::Valid->value)->where(fn ($query) => $query
+                ->whereNotNull('refund_requested_at')->orWhereIn('sale_id', $sales->select('id')))))
             ->exists();
     }
 
@@ -250,6 +294,13 @@ class MollieConnect
     {
         DB::transaction(function () use ($seller, $facts): void {
             $current = Seller::query()->withoutGlobalScopes()->lockForUpdate()->findOrFail($seller->id);
+
+            // Disconnected while Mollie was being asked. An account without
+            // keys would look connected and could not be used or removed.
+            if ($current->mollie === null && ! isset($facts['refresh_token'])) {
+                return;
+            }
+
             $current->update(['mollie' => $facts + ($current->mollie ?? [])]);
         });
 
