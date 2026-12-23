@@ -5,6 +5,7 @@ namespace Goldnead\Tickets\Tags;
 use Goldnead\Events\Models\Occurrence;
 use Goldnead\Tickets\Models\Sale;
 use Goldnead\Tickets\Models\TicketType;
+use Illuminate\Support\Str;
 use Statamic\Tags\Tags;
 
 class Tickets extends Tags
@@ -26,7 +27,8 @@ class Tickets extends Tags
     public function index(): array
     {
         $date = (string) $this->params->get('occurrence', '');
-        $sale = $date === '' ? null : Sale::query()->withoutGlobalScopes()->with('occurrence', 'types', 'seller')
+        // Postgres throws when it is asked for a uuid that is none.
+        $sale = ! Str::isUuid($date) ? null : Sale::query()->withoutGlobalScopes()->with('occurrence', 'types', 'seller')
             ->whereIn('occurrence_id', Occurrence::query()->where('uuid', $date)->select('id'))->first();
 
         if ($sale === null) {

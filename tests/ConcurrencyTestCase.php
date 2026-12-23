@@ -5,6 +5,7 @@ namespace Goldnead\Tickets\Tests;
 use Closure;
 use Illuminate\Foundation\Testing\DatabaseTruncation;
 use Illuminate\Support\Facades\DB;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -52,18 +53,22 @@ abstract class ConcurrencyTestCase extends TestCase
 
         // A connection cannot be shared between processes.
         DB::disconnect();
-        $start = microtime(true) + 0.4;
+        // Everybody reads from the gate and is stuck there until the last
+        // writing end is closed. A clock would do on an idle machine only.
+        [$gate, $keeper] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, 0) ?: throw new RuntimeException('No socket pair.');
         $children = [];
 
         for ($i = 0; $i < $processes; $i++) {
             $pid = pcntl_fork();
 
             if ($pid === 0) {
+                fclose($keeper);
+
                 try {
                     DB::reconnect();
                     DB::select('select 1');
-                    // Everybody is connected and waits for the same moment.
-                    time_sleep_until(max($start, microtime(true) + 0.001));
+                    touch("{$folder}/ready-{$i}");
+                    fread($gate, 1);
                     $answer = $do($i);
                 } catch (Throwable $e) {
                     $answer = 'ERROR '.$e::class.': '.$e->getMessage();
@@ -77,9 +82,19 @@ abstract class ConcurrencyTestCase extends TestCase
             $children[] = $pid;
         }
 
+        // One file each: "ready", or the answer of somebody who could not connect.
+        for ($wait = 0; $wait < 3000 && count(glob("{$folder}/*") ?: []) < $processes; $wait++) {
+            usleep(10_000);
+        }
+
+        $ready = count(glob("{$folder}/ready-*") ?: []);
+        fclose($keeper);
+
         foreach ($children as $pid) {
             pcntl_waitpid($pid, $status);
         }
+
+        $this->assertSame($processes, $ready, 'Not everybody was at the start.');
 
         DB::reconnect();
         $answers = array_map(fn (int $i) => (string) file_get_contents("{$folder}/{$i}"), range(0, $processes - 1));
