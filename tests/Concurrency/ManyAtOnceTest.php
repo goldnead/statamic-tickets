@@ -112,13 +112,14 @@ it('keeps count while people buy both kinds, give up and get refunds', function 
     expectSeatsToAddUp($free);
 });
 
-it('makes one order of five clicks', function () {
-    $sale = $this->sale();
+it('makes one order of five clicks, on the last seats too', function () {
+    $sale = $this->sale(['capacity' => 2]);
     $quote = Quote::for($sale, [$sale->types[0]->uuid => 2]);
 
-    $answers = $this->atOnce(5, fn () => app(BoxOffice::class)->order($quote, 'Gerda Gast', 'gast@example.test', 'one-browser') ? 'done' : '');
+    $answers = $this->atOnce(5, fn () => app(BoxOffice::class)->order($quote, 'Gerda Gast', 'gast@example.test', 'one-browser'));
 
-    expect(array_unique($answers))->toBe(['done'])
+    // All five end up at the same payment.
+    expect(array_unique($answers))->toBe([$this->lastOrder()->payment()->meta['checkout_url']])
         ->and(Order::query()->count())->toBe(1)
         ->and($sale->fresh()->taken)->toBe(2);
     expectSeatsToAddUp($sale);

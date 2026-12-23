@@ -27,8 +27,11 @@ class FakeProvider implements ClosesCheckout, PaymentGateway, RefundGateway, Ref
     /** Some methods cannot be cancelled, a bank transfer for example. */
     public bool $closes = true;
 
-    /** "rejected": a clear no. "timeout": nobody knows. */
+    /** "rejected": a clear no. "timeout": nobody knows. "down": not even reached. */
     public ?string $refundFails = null;
+
+    /** Mollie's usual answer: accepted, and paid out on the next working day. */
+    public bool $refundsLater = false;
 
     public function provider(): string
     {
@@ -69,6 +72,10 @@ class FakeProvider implements ClosesCheckout, PaymentGateway, RefundGateway, Ref
 
     public function refundTarget(string $providerId): string
     {
+        if ($this->refundFails === 'down') {
+            throw new RuntimeException('Could not resolve host.');
+        }
+
         return $providerId;
     }
 
@@ -80,7 +87,7 @@ class FakeProvider implements ClosesCheckout, PaymentGateway, RefundGateway, Ref
 
         $this->refunds[] = ['id' => $id = 're_'.count($this->refunds), 'amount' => $amountCent, 'target' => $target];
 
-        return ['reference' => $id, 'completed' => true];
+        return ['reference' => $id, 'completed' => ! $this->refundsLater];
     }
 
     public function refundsFor(string $target, bool $includeUnsettled = false): array

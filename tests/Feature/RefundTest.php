@@ -1,5 +1,7 @@
 <?php
 
+use Goldnead\BrandContext\Sending\BrandMailer;
+use Goldnead\StatamicPayments\Events\PaymentPaid;
 use Goldnead\StatamicPayments\Models\Payment;
 use Goldnead\StatamicPayments\Support\Chargebacks;
 use Goldnead\StatamicPayments\Support\Refunds as PaymentRefunds;
@@ -7,6 +9,7 @@ use Goldnead\Tickets\Door;
 use Goldnead\Tickets\Enums\OrderStatus;
 use Goldnead\Tickets\Enums\TicketStatus;
 use Goldnead\Tickets\Exceptions\RefundFailed;
+use Goldnead\Tickets\Jobs\SendNotice;
 use Goldnead\Tickets\Mail\Notice;
 use Goldnead\Tickets\Refunds;
 use Illuminate\Support\Facades\Mail;
@@ -83,6 +86,167 @@ it('closes the door while nobody knows whether the money went back', function ()
         // The seats are not sold again before somebody has looked.
         ->and($sale->fresh()->taken)->toBe(2)
         ->and(app(Door::class)->scan($sale, $order->tickets[0]->code)['result'])->toBe('cancelled');
+});
+
+it('asks again when nobody ever got an answer', function () {
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [2]);
+    $this->provider->refundFails = 'timeout';
+    rescue(fn () => app(Refunds::class)->cancel($order), report: false);
+
+    $this->travel(16)->minutes();
+    $this->artisan('tickets:release');
+    // The money may be gone, so no clock makes the tickets good again.
+    expect($order->validTickets()->whereNotNull('refund_requested_at')->count())->toBe(2);
+
+    $this->provider->refundFails = null;
+    expect(app(Refunds::class)->cancel($order->fresh()))->toBe(2)
+        ->and($order->validTickets()->count())->toBe(0)
+        ->and($sale->fresh()->taken)->toBe(0);
+});
+
+it('leaves the tickets valid when the provider cannot be reached', function () {
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [2]);
+    $this->provider->refundFails = 'down';
+
+    expect(fn () => app(Refunds::class)->cancel($order))->toThrow(RefundFailed::class)
+        ->and($order->validTickets()->whereNull('refund_requested_at')->count())->toBe(2)
+        ->and($order->fresh()->problem)->toBe('refund_failed');
+});
+
+it('waits with the seat until the money is on its way', function () {
+    Mail::fake();
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [2]);
+    [$first, $second] = $order->tickets->all();
+    $this->provider->refundsLater = true;
+
+    expect(app(Refunds::class)->cancel($order, [$first->id]))->toBe(1)
+        ->and($first->fresh()->status)->toBe(TicketStatus::Valid)
+        ->and(app(Door::class)->scan($sale, $first->code)['result'])->toBe('cancelled')
+        ->and($sale->fresh()->taken)->toBe(2);
+    Mail::assertNotSent(Notice::class);
+
+    // One at a time. The second ticket must not get stuck behind the first.
+    expect(fn () => app(Refunds::class)->cancel($order->fresh(), [$second->id]))
+        ->toThrow(RefundFailed::class, __('tickets::cp.refund.under_way'))
+        ->and($second->fresh()->refund_requested_at)->toBeNull();
+
+    // However long it takes.
+    $this->travel(3)->days();
+    $this->artisan('tickets:release');
+    expect($first->fresh()->refund_requested_at)->not->toBeNull();
+
+    app(PaymentRefunds::class)->fromProvider($order->payment(), $this->provider->refunds[0]);
+
+    expect($first->fresh()->status)->toBe(TicketStatus::Cancelled)
+        ->and($second->fresh()->admits())->toBeTrue()
+        ->and($sale->fresh()->taken)->toBe(1)
+        ->and(app(Refunds::class)->cancel($order->fresh()))->toBe(1);
+    Mail::assertSent(Notice::class, 1);
+});
+
+it('makes the tickets good again when the refund comes to nothing', function () {
+    Mail::fake();
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [2]);
+    $this->provider->refundsLater = true;
+    app(Refunds::class)->cancel($order);
+
+    $this->travel(1)->days();
+    app(PaymentRefunds::class)->releaseFailed($order->payment(), array_pop($this->provider->refunds));
+    $this->artisan('tickets:release');
+
+    expect(app(Door::class)->scan($sale, $order->tickets[0]->code)['result'])->toBe('ok')
+        ->and($order->fresh()->problem)->toBe('refund_failed');
+    Mail::assertSent(Notice::class, 1);
+    Mail::assertSent(Notice::class, fn (Notice $mail) => $mail->kind === 'refund_failed_seller' && $mail->hasTo('chor@example.test'));
+
+    // Works the second time, and nobody has to look any more.
+    $this->provider->refundsLater = false;
+    expect(app(Refunds::class)->cancel($order->fresh()))->toBe(1)->and($order->fresh()->problem)->toBeNull();
+});
+
+it('says so when money that was sent comes back', function () {
+    Mail::fake();
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [2]);
+    app(Refunds::class)->cancel($order);
+
+    app(PaymentRefunds::class)->releaseFailed($order->payment(), $this->provider->refunds[0]);
+
+    // The seats may belong to somebody else by now.
+    expect($order->validTickets()->count())->toBe(0)
+        ->and($sale->fresh()->taken)->toBe(0)
+        ->and($order->fresh()->problem)->toBe('refund_came_back');
+    Mail::assertSent(Notice::class, fn (Notice $mail) => $mail->kind === 'refund_came_back_seller');
+});
+
+it('cancels the free ticket that was chosen, and no other', function (bool $later) {
+    Mail::fake();
+    $sale = $this->sale([], [['name' => 'Normalpreis', 'price_cent' => 1500], ['name' => 'Kind', 'price_cent' => 0]]);
+    $order = $this->paidOrder($sale, [1, 2]);
+    [$paid, $child, $other] = $order->tickets->all();
+    $this->provider->refundsLater = $later;
+
+    // All the money of this order, but not all of its tickets.
+    expect(app(Refunds::class)->cancel($order, [$paid->id, $child->id]))->toBe(2);
+
+    if ($later) {
+        app(PaymentRefunds::class)->fromProvider($order->payment(), $this->provider->refunds[0]);
+    }
+
+    expect($order->validTickets()->pluck('id')->all())->toBe([$other->id])->and($sale->fresh()->taken)->toBe(1);
+    Mail::assertSent(Notice::class, 1);
+    Mail::assertSent(Notice::class, fn (Notice $mail) => $mail->data['count'] === 2);
+})->with(['at once' => false, 'a day later' => true]);
+
+it('keeps the tickets when the second of two payments is refunded', function () {
+    $sale = $this->sale();
+    $this->order($sale, [1]);
+    $first = $this->provider->lastId();
+    $order = $this->lastOrder();
+    // Another payment, for the same order.
+    $this->order($sale, [1], 'browser-2');
+    $second = $this->provider->lastId();
+    Payment::query()->where('provider_id', $second)->firstOrFail()->forceFill(['meta' => ['ticket_order' => $order->uuid]])->save();
+
+    $this->providerSays(Payment::STATUS_PAID, $first);
+    $this->providerSays(Payment::STATUS_PAID, $second);
+    expect($order->fresh()->problem)->toBe('paid_twice')->and($order->validTickets()->count())->toBe(1);
+
+    app(PaymentRefunds::class)->record(Payment::query()->where('provider_id', $second)->firstOrFail(), 1500, 're_second');
+
+    expect($order->validTickets()->count())->toBe(1)->and($order->fresh()->problem)->toBeNull();
+});
+
+it('hands out nothing for money that has gone back already', function () {
+    $sale = $this->sale();
+    $this->order($sale, [2]);
+    $payment = Payment::query()->firstOrFail();
+    // Paid, but handing out failed, and somebody refunded it in the meantime.
+    $payment->forceFill(['status' => Payment::STATUS_PAID, 'paid_at' => now()])->save();
+    app(PaymentRefunds::class)->record($payment, 3000, 're_early');
+
+    event(new PaymentPaid($payment->fresh()));
+
+    expect($this->lastOrder()->validTickets()->count())->toBe(0)->and($sale->fresh()->taken)->toBe(0);
+});
+
+it('marks an order whose buyer could not be told', function () {
+    $sale = $this->sale([], [['name' => 'Eintritt frei', 'price_cent' => 0]]);
+    $this->order($sale, [1]);
+    // No sender address. The mailer answers false and throws nothing.
+    $this->mock(BrandMailer::class)->shouldReceive('send')->andReturn(false);
+
+    app(Refunds::class)->cancel($this->lastOrder());
+    expect($this->lastOrder()->problem)->toBe('not_told');
+
+    // A missing e-mail never hides a problem with money.
+    $this->lastOrder()->forceFill(['problem' => 'refund_failed'])->save();
+    (new SendNotice($this->lastOrder()->id, 'cancelled'))->failed();
+    expect($this->lastOrder()->problem)->toBe('refund_failed');
 });
 
 it('gives the money of an overbooked order back', function () {

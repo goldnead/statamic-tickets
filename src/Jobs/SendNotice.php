@@ -43,7 +43,19 @@ class SendNotice implements ShouldQueue
             return;
         }
 
-        $mailer->send($order->sale->brand_id, $to, $this->to === null ? $order->name : null, (new Notice($order, $this->kind, $this->data))
+        $sent = $mailer->send($order->sale->brand_id, $to, $this->to === null ? $order->name : null, (new Notice($order, $this->kind, $this->data))
             ->locale($order->locale ?? app()->getLocale()));
+
+        // The brand has no sender address. Trying again would not change that.
+        if (! $sent) {
+            $this->failed();
+        }
+    }
+
+    /** Called by the queue as well, after the last try. */
+    public function failed(): void
+    {
+        // Never in place of a problem with money.
+        Order::query()->whereKey($this->orderId)->whereNull('problem')->update(['problem' => 'not_told']);
     }
 }

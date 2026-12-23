@@ -6,8 +6,8 @@ use Goldnead\StatamicPayments\Events\PaymentChargedBack;
 use Goldnead\StatamicPayments\Events\PaymentFailed;
 use Goldnead\StatamicPayments\Events\PaymentPaid;
 use Goldnead\StatamicPayments\Events\PaymentRefunded;
+use Goldnead\StatamicPayments\Events\RefundReversed;
 use Goldnead\Tickets\BoxOffice;
-use Goldnead\Tickets\Models\Order;
 use Goldnead\Tickets\Refunds;
 
 /**
@@ -24,20 +24,25 @@ class FollowPayments
     public function handlePaid(PaymentPaid $event): void
     {
         $this->office->confirm($event->payment);
+
+        // Delivered late, on a second try. A refund booked in the meantime found
+        // no valid ticket to cancel.
+        $this->refunds->refunded($event->payment->fresh() ?? $event->payment);
     }
 
     public function handleFailed(PaymentFailed $event): void
     {
-        $uuid = $event->payment->meta['ticket_order'] ?? null;
-
-        if (is_string($uuid) && $order = Order::query()->where('uuid', $uuid)->first()) {
-            $this->office->release($order);
-        }
+        $this->office->failed($event->payment);
     }
 
     public function handleRefunded(PaymentRefunded $event): void
     {
-        $this->refunds->refunded($event->payment, $event->isFull, $event->lines);
+        $this->refunds->refunded($event->payment);
+    }
+
+    public function handleReversed(RefundReversed $event): void
+    {
+        $this->refunds->reversed($event->payment);
     }
 
     public function handleChargedBack(PaymentChargedBack $event): void

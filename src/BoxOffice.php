@@ -66,7 +66,7 @@ class BoxOffice
     {
         return app('brand-context')->runFor(
             $quote->sale->brand_id,
-            fn (): string => $this->pay($this->reserve($quote, $name, $email, hash('sha256', $session)), $quote),
+            fn (): string => $this->pay($this->reserve($quote, $name, $email, Order::buyerKey($session)), $quote),
         );
     }
 
@@ -125,7 +125,8 @@ class BoxOffice
                 return $order;
             }, 3);
         } catch (SoldOut) {
-            throw OrderRefused::because('just_gone');
+            // Perhaps to the same buyer, who clicked twice.
+            return Order::query()->where('open_key', $openKey)->first() ?? throw OrderRefused::because('just_gone');
         } catch (UniqueConstraintViolationException $e) {
             // The same click twice. The other request was faster, its order is
             // the order; the seats of this one went back with the rollback.
@@ -188,7 +189,21 @@ class BoxOffice
 
         Order::query()->whereKey($order->id)->whereNull('payment_id')->update(['payment_id' => $result->payment->getKey()]);
 
-        return $result->checkoutUrl;
+        // The same click twice, and the other one has a payment already. Both go
+        // there; nobody gets to see this one, and it runs out.
+        return $order->refresh()->payment()?->meta['checkout_url'] ?? $result->checkoutUrl;
+    }
+
+    /** A payment that will not come any more. */
+    public function failed(Payment $payment): void
+    {
+        $order = Order::query()->where('uuid', (string) ($payment->meta['ticket_order'] ?? ''))
+            // The buyer may still be paying with the other one.
+            ->where(fn ($query) => $query->whereNull('payment_id')->orWhere('payment_id', $payment->getKey()))->first();
+
+        if ($order !== null) {
+            $this->release($order);
+        }
     }
 
     /**
@@ -204,11 +219,14 @@ class BoxOffice
             return;
         }
 
-        [$order, $isNew] = DB::transaction(function () use ($uuid, $payment): array {
-            $order = Order::query()->where('uuid', $uuid)->lockForUpdate()->first()
-                // Thrown, so that payments keeps the payment as not delivered
-                // and shows it, instead of taking money for nothing in silence.
-                ?? throw new RuntimeException("statamic-tickets: payment {$payment->getKey()} is for an order that does not exist: {$uuid}.");
+        $saleId = Order::query()->where('uuid', $uuid)->value('sale_id')
+            // Thrown, so that payments keeps the payment as not delivered and
+            // shows it, instead of taking money for nothing in silence.
+            ?? throw new RuntimeException("statamic-tickets: payment {$payment->getKey()} is for an order that does not exist: {$uuid}.");
+
+        [$order, $isNew] = DB::transaction(function () use ($uuid, $saleId, $payment): array {
+            $this->seats->hold($saleId);
+            $order = Order::query()->where('uuid', $uuid)->lockForUpdate()->firstOrFail();
 
             if (in_array($order->status, [OrderStatus::Paid, OrderStatus::Overbooked, OrderStatus::Refunded], true)) {
                 return [$order, false];
@@ -238,6 +256,11 @@ class BoxOffice
                 Log::error('statamic-tickets: an order was paid twice. The second payment has to be refunded.', [
                     'order' => $order->uuid, 'first_payment' => $order->payment_id, 'second_payment' => $payment->getKey(),
                 ]);
+
+                // Two payments of nothing are no problem.
+                if ($payment->amount_cent > $payment->refunded_cent) {
+                    $order->flag('paid_twice');
+                }
             }
 
             return;
@@ -268,6 +291,7 @@ class BoxOffice
     public function release(Order $order): void
     {
         DB::transaction(function () use ($order): void {
+            $this->seats->hold($order->sale_id);
             $claimed = Order::query()->whereKey($order->id)->where('status', OrderStatus::Held->value)
                 ->update(['status' => OrderStatus::Released->value, 'open_key' => null, 'expires_at' => null]);
 

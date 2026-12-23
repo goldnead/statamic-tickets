@@ -38,6 +38,14 @@ return [
         'subject' => 'Leider keine Plätze mehr: :event',
         'body' => 'die Zahlung für :event kam erst an, als keine Plätze mehr frei waren. Es gibt deshalb leider keine Karten. :seller erstattet den Betrag von :total.',
     ],
+    'refund_failed_seller' => [
+        'subject' => 'Erstattung fehlgeschlagen: Bestellung :number für :event',
+        'body' => 'die Erstattung für die Bestellung :number von :name ging nicht durch. Es ist kein Geld geflossen, und die Karten für :event am :when gelten wieder. Bitte im Control Panel noch einmal erstatten. Warum es nicht ging, sagt der Zahlungsanbieter.',
+    ],
+    'refund_came_back_seller' => [
+        'subject' => 'Erstattung kam zurück: Bestellung :number für :event',
+        'body' => 'die Erstattung für die Bestellung :number von :name ist nicht angekommen, das Geld ist wieder da. Die Karten für :event am :when bleiben storniert. Bitte klären, wie :name das Geld bekommt, zum Beispiel per Überweisung oder mit einer neuen Erstattung unter Zahlungen.',
+    ],
     'overbooked_seller' => [
         'subject' => 'Bitte erstatten: Bestellung :number für :event',
         'body' => 'eine Zahlung über :total kam an, als für :event am :when keine Plätze mehr frei waren. Die Bestellung :number von :name hat keine Karten bekommen. Bitte das Geld erstatten oder die Plätze erhöhen und eine neue Bestellung vereinbaren.',

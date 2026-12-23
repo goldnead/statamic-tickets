@@ -128,6 +128,24 @@ The keys marked with * can be changed in the Control Panel under **Tickets → S
 | `terms_url` *, `privacy_url` * | `null` | Linked above the order button. |
 | `cp.per_page` | `50` | Orders per page in the Control Panel. |
 
+### Refunds
+
+A ticket stops working at the door the moment you refund it. It is cancelled, and its seat goes back
+on sale, when the payment provider confirms that the money is on its way. With Mollie that is usually
+the next working day. Until then the order says "refund under way", and a second refund of the same
+order has to wait.
+
+If the provider refuses, the ticket is valid again within a quarter of an hour, the order is marked
+and the seller gets an e-mail. If nobody knows whether the money went (the connection broke in the
+middle), the ticket stays blocked and the order says "refund unclear". Refund it again after 15
+minutes: the provider is asked first, so nobody is paid twice.
+
+A refund started on the payments screen or in the provider's own dashboard is followed as well. An
+amount without a ticket, such as 5 € for a bad seat, leaves the tickets valid.
+
+A red mark such as "refund failed" or "paid twice" stays on an order until the next refund works or
+somebody picks **Mark as done**.
+
 ### Overbooked orders
 
 If a payment arrives after its seats went back on sale, the buyer still gets seats if there are any.
@@ -154,7 +172,7 @@ Payment data is kept by `statamic-payments` under its own rules.
 
 | | |
 |---|---|
-| `php please tickets:release` | ends reservations whose time is up; runs every minute |
+| `php please tickets:release` | ends reservations whose time is up and refunds that came to nothing; runs every minute |
 | `php please tickets:forget` | removes names from past orders; runs daily |
 
 ## Limits

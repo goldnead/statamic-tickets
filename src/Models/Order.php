@@ -22,6 +22,7 @@ use Illuminate\Support\Str;
  * @property string|null $open_key
  * @property string|null $buyer_key
  * @property int|null $payment_id
+ * @property string|null $problem
  * @property string|null $name
  * @property string|null $email
  * @property string|null $locale
@@ -75,6 +76,18 @@ class Order extends Model
     public function payment(): ?Payment
     {
         return $this->payment_id === null ? null : Payment::query()->withoutGlobalScopes()->find($this->payment_id);
+    }
+
+    /** Says in the Control Panel that somebody has to look: a key of `cp.problem`. Null when it is done. */
+    public function flag(?string $problem): void
+    {
+        $this->forceFill(['problem' => $problem])->save();
+    }
+
+    /** Recognises the browser of a buyer without keeping its session. */
+    public static function buyerKey(string $session): string
+    {
+        return hash('sha256', $session);
     }
 
     /**

@@ -86,6 +86,30 @@ it('lists orders and says how much went back', function () {
         ->and($list('gerda'))->toHaveCount(1)->and($list(strtolower($order->number())))->toHaveCount(1)->and($list('niemand'))->toBe([]);
 });
 
+it('shows a refund that takes its time, and a problem until somebody has dealt with it', function () {
+    $this->signIn();
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [2]);
+    $row = fn () => $this->getJson(cp_route('tickets.show', ['ticketSale' => $sale->id]))->assertOk()->json('data.0');
+    $run = fn (string $action) => $this->postJson(cp_route('tickets.orders.actions.run'), [
+        'action' => $action, 'selections' => [$order->id], 'values' => ['tickets' => [$order->tickets[0]->id]], 'context' => [],
+    ]);
+    $offered = fn () => array_column($this->postJson(cp_route('tickets.orders.actions.bulk'), ['selections' => [$order->id], 'context' => []])->assertOk()->json(), 'handle');
+
+    expect($offered())->toContain('tickets_cancel')->not->toContain('tickets_settle');
+
+    $this->provider->refundsLater = true;
+    $run('tickets_cancel')->assertOk()->assertJsonPath('message', trans_choice('tickets::cp.action.refunding', 1));
+
+    expect($row()['status'])->toBe(__('tickets::cp.refund_under_way'))->and($offered())->not->toContain('tickets_cancel');
+
+    $order->flag('paid_twice');
+    expect($row()['problem'])->toBe(__('tickets::cp.problem.paid_twice'))->and($offered())->toContain('tickets_settle');
+
+    $run('tickets_settle')->assertOk();
+    expect($row()['problem'])->toBeNull();
+});
+
 it('sends the tickets again to a corrected address', function () {
     $this->signIn();
     $order = $this->paidOrder($this->sale(), [1]);

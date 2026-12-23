@@ -12,6 +12,7 @@ use Goldnead\Tickets\Models\Sale;
 use Goldnead\Tickets\Models\Seller;
 use Goldnead\Tickets\Models\Ticket;
 use Goldnead\Tickets\Models\TicketType;
+use Goldnead\Tickets\Refunds;
 use Goldnead\Tickets\Sales;
 use Goldnead\Tickets\Support\Forms;
 use Goldnead\Tickets\Support\GuestList;
@@ -264,15 +265,17 @@ class SaleController extends Controller
     private function order(Order $order): array
     {
         $valid = $order->tickets->where('status', TicketStatus::Valid);
-        $refunding = $order->tickets->whereNotNull('refund_requested_at')->isNotEmpty();
+        $isMarked = $order->tickets->whereNotNull('refund_requested_at')->isNotEmpty();
         $refunded = $order->status === OrderStatus::Refunded
             ? $order->total_cent
             : (int) $order->tickets->where('cancel_reason', 'refunded')->sum('price_cent');
 
         [$label, $color] = match (true) {
+            // Takes a day or two with most providers, and nobody has to do anything.
+            ($isMarked || $order->status === OrderStatus::Overbooked) && app(Refunds::class)->isUnderWay($order) => [__('tickets::cp.refund_under_way'), 'blue'],
             // Somebody has to look at these two.
             $order->status === OrderStatus::Overbooked => [$order->status->label(), 'red'],
-            $refunding => [__('tickets::cp.refund_open'), 'red'],
+            $isMarked => [__('tickets::cp.refund_open'), 'red'],
             $order->status === OrderStatus::Paid && $valid->isEmpty() => [__('tickets::cp.all_cancelled'), 'default'],
             $order->status === OrderStatus::Paid => [$order->status->label(), 'green'],
             default => [$order->status->label(), 'default'],
@@ -291,6 +294,7 @@ class SaleController extends Controller
             'created_at' => $order->created_at?->copy()->setTimezone($order->sale->occurrence->effectiveTimezone())->format('d.m.Y H:i'),
             'status' => $label,
             'color' => $color,
+            'problem' => $order->problem === null ? null : __('tickets::cp.problem.'.$order->problem),
             'not_mailed' => $order->status === OrderStatus::Paid && $order->mailed_at === null && $order->email !== null && $valid->isNotEmpty(),
             'url' => $order->url(),
         ];

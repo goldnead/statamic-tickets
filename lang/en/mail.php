@@ -37,6 +37,14 @@ return [
         'subject' => 'No seats left: :event',
         'body' => 'the payment for :event arrived when no seats were left. Unfortunately there are no tickets. :seller will refund the amount of :total.',
     ],
+    'refund_failed_seller' => [
+        'subject' => 'Refund failed: order :number for :event',
+        'body' => 'the refund of order :number by :name did not go through. No money has moved, and the tickets for :event on :when are valid again. Please refund it once more in the Control Panel. The payment provider knows why it failed.',
+    ],
+    'refund_came_back_seller' => [
+        'subject' => 'Refund came back: order :number for :event',
+        'body' => 'the refund of order :number by :name did not arrive, and the money is back. The tickets for :event on :when stay cancelled. Please sort out how :name gets the money, by bank transfer for example, or with a new refund on the payments screen.',
+    ],
     'overbooked_seller' => [
         'subject' => 'Please refund: order :number for :event',
         'body' => 'a payment of :total arrived when no seats were left for :event on :when. Order :number by :name did not get any tickets. Please refund the money, or raise the number of seats and arrange a new order.',

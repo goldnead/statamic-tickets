@@ -3,6 +3,7 @@
 namespace Goldnead\Tickets\Actions;
 
 use Goldnead\Tickets\Enums\OrderStatus;
+use Goldnead\Tickets\Enums\TicketStatus;
 use Goldnead\Tickets\Exceptions\RefundFailed;
 use Goldnead\Tickets\Models\Order;
 use Goldnead\Tickets\Models\Ticket;
@@ -80,13 +81,20 @@ class CancelTickets extends Action
             throw new RefundFailed(implode(' ', $failed));
         }
 
-        return trans_choice('tickets::cp.action.cancelled', $cancelled);
+        $isUnderWay = $items->contains(fn (Order $order) => $refunds->isUnderWay($order));
+
+        return trans_choice('tickets::cp.action.'.($isUnderWay ? 'refunding' : 'cancelled'), $cancelled);
     }
 
     /** @return array<int, string> ticket id => label, for every ticket that can still be cancelled */
     private static function open(Order $order): array
     {
-        return $order->tickets->filter(fn (Ticket $ticket) => $ticket->admits() && $ticket->checked_in_at === null)
+        // A marked ticket is on offer again when the provider never answered.
+        if ($order->tickets->contains(fn (Ticket $ticket) => $ticket->refund_requested_at !== null) && app(Refunds::class)->isUnderWay($order)) {
+            return [];
+        }
+
+        return $order->tickets->filter(fn (Ticket $ticket) => $ticket->status === TicketStatus::Valid && $ticket->checked_in_at === null)
             ->mapWithKeys(fn (Ticket $ticket) => [$ticket->id => $ticket->type->name.' · '.$ticket->shortCode()])->all();
     }
 }

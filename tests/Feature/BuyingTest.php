@@ -129,6 +129,42 @@ it('makes one order of a double click', function () {
     expect($second)->toBe($first)->and(Order::query()->count())->toBe(1)->and($sale->fresh()->taken)->toBe(2);
 });
 
+it('does not tell somebody that their own seats are gone', function () {
+    $sale = $this->sale(['capacity' => 2]);
+    $type = $sale->types[0]->uuid;
+    $browser = fn (string $letter) => $this->withCookie(config('session.cookie'), str_repeat($letter, 40));
+    $buy = fn (string $letter) => $browser($letter)->post(route('tickets.sale.order', $sale->uuid), [
+        't' => [$type => 2], 'total' => 3000, 'name' => 'G', 'email' => 'g@example.test',
+    ]);
+
+    // The last two seats, clicked twice.
+    $address = $buy('a')->assertRedirectContains('https://pay.test/')->headers->get('Location');
+    $buy('a')->assertRedirect($address);
+    $browser('a')->get($sale->url())->assertOk()->assertDontSee(__('tickets::public.refused.sold_out'));
+
+    // For everybody else they are.
+    $buy('b')->assertSessionHas('tickets.problem');
+    $browser('b')->get($sale->url())->assertOk()->assertSee(__('tickets::public.refused.sold_out'));
+
+    expect(Order::query()->count())->toBe(1)->and($sale->fresh()->taken)->toBe(2);
+});
+
+it('keeps the order when a payment nobody uses runs out', function () {
+    $sale = $this->sale();
+    $this->order($sale, [1]);
+    $used = $this->provider->lastId();
+    $this->order($sale, [1], 'browser-2');
+    // The payment of a second click, left lying around.
+    Payment::query()->where('provider_id', $this->provider->lastId())->firstOrFail()
+        ->forceFill(['meta' => ['ticket_order' => Order::query()->oldest('id')->firstOrFail()->uuid]])->save();
+
+    $this->providerSays(Payment::STATUS_EXPIRED);
+    expect(Order::query()->oldest('id')->first()->status)->toBe(OrderStatus::Held);
+
+    $this->providerSays(Payment::STATUS_PAID, $used);
+    expect(Order::query()->oldest('id')->first()->status)->toBe(OrderStatus::Paid);
+});
+
 it('replaces the open order when somebody goes back and chooses again', function () {
     $sale = $this->sale();
 

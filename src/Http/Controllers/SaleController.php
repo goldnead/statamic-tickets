@@ -88,6 +88,7 @@ class SaleController extends Controller
     private function find(string $uuid): Sale
     {
         return Sale::query()->withoutGlobalScope(BrandScope::class)
-            ->with('types', 'occurrence', 'seller')->where('uuid', $uuid)->firstOrFail();
+            ->with('types', 'occurrence', 'seller')->where('uuid', $uuid)->firstOrFail()
+            ->seenBy(session()->getId());
     }
 }

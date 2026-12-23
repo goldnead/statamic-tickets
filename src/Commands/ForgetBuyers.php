@@ -28,6 +28,7 @@ class ForgetBuyers extends Command
         $forgotten = Order::forget(Order::query()
             // Somebody is still owed money here.
             ->where('status', '!=', OrderStatus::Overbooked->value)
+            ->where(fn ($query) => $query->whereNull('problem')->orWhere('problem', 'not_told'))
             ->whereDoesntHave('tickets', fn ($query) => $query->whereNotNull('refund_requested_at'))
             ->whereHas('sale.occurrence', fn ($query) => $query
                 ->whereRaw('coalesce(ends_at, starts_at) < ?', [Order::now()->subDays($days)->toDateTimeString()])));

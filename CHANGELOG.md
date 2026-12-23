@@ -15,7 +15,9 @@ permissions and published views are part of the public API from the first releas
 - An order page, payment through `goldnead/statamic-payments`, and tickets by e-mail with one code each.
 - Seats that cannot be oversold, tested with simultaneous buyers on MySQL and PostgreSQL.
 - Check-in in the browser of a phone, by camera or by name. Every ticket works once.
-- Refunds for single tickets, whole orders and everybody at a cancelled date.
+- Refunds for single tickets, whole orders and everybody at a cancelled date. A ticket is blocked at
+  once and cancelled when the provider confirms the refund; one that fails makes it valid again.
+- A mark on orders somebody has to look at: refund failed, refund came back, paid twice, message not sent.
 - E-mails to ticket holders when a date is moved or cancelled.
 - Sellers: every sale names who sells and whose money it is.
 - A guest list as CSV, and the removal of names from past orders.

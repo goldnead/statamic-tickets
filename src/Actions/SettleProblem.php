@@ -1,0 +1,46 @@
+<?php
+
+namespace Goldnead\Tickets\Actions;
+
+use Goldnead\Tickets\Models\Order;
+use Statamic\Actions\Action;
+
+/** Takes the red mark off an order once somebody has dealt with it by hand. */
+class SettleProblem extends Action
+{
+    protected static $handle = 'tickets_settle';
+
+    protected $icon = 'checkmark';
+
+    public static function title()
+    {
+        return __('tickets::cp.action.settle');
+    }
+
+    public function visibleTo($item)
+    {
+        return $item instanceof Order && $item->problem !== null;
+    }
+
+    public function authorize($user, $item)
+    {
+        return (bool) $user?->can('manage tickets');
+    }
+
+    public function buttonText()
+    {
+        return __('tickets::cp.action.settle');
+    }
+
+    public function confirmationText()
+    {
+        return __('tickets::cp.action.settle_confirm');
+    }
+
+    public function run($items, $values)
+    {
+        $items->each(fn (Order $order) => $order->flag(null));
+
+        return __('tickets::cp.action.settled');
+    }
+}

@@ -126,6 +126,13 @@ return [
     'not_mailed' => 'E-mail missing',
     'refunded' => ':amount of it refunded',
     'refund_open' => 'Refund unclear',
+    'refund_under_way' => 'Refund under way',
+    'problem' => [
+        'refund_failed' => 'Refund failed',
+        'refund_came_back' => 'Refund came back',
+        'paid_twice' => 'paid twice',
+        'not_told' => 'Message not sent',
+    ],
     'all_cancelled' => 'cancelled',
     'inactive' => 'not offered',
 
@@ -147,7 +154,8 @@ return [
     'refunds_started' => 'One refund is under way.|:count refunds are under way.',
     'refund' => [
         'not_possible' => 'This order cannot be refunded from here. Please check with the payment provider.',
-        'refused' => 'The payment provider refused the refund. The tickets stay valid.',
+        'refused' => 'The refund did not go through, no money has moved. The tickets stay valid. The payment provider knows why.',
+        'under_way' => 'A refund of this order is under way already. The next one is possible as soon as it is done.',
         'unclear' => 'It is unclear whether the refund went through. The tickets are blocked. Please check with the payment provider before trying again.',
     ],
 
@@ -155,8 +163,12 @@ return [
         'cancel' => 'Cancel and refund',
         'cancel_which' => 'Which tickets?',
         'cancel_button' => 'Cancel and refund',
-        'cancel_confirm' => 'The tickets stop being valid, the money goes back and the seats are free again. Tickets already used stay.|All unused tickets of these :count orders stop being valid. The money goes back and the seats are free again.',
+        'cancel_confirm' => 'The tickets stop being valid and the money goes back. The seats are free again once the payment provider confirms it. Tickets already used stay.|All unused tickets of these :count orders stop being valid and the money goes back. The seats are free again once the payment provider confirms it.',
         'cancelled' => 'One ticket cancelled.|:count tickets cancelled.',
+        'refunding' => 'One ticket blocked, the refund is under way.|:count tickets blocked, the refund is under way.',
+        'settle' => 'Mark as done',
+        'settle_confirm' => 'The red mark goes away. Nothing else changes, and no money is sent.',
+        'settled' => 'Done.',
         'resend' => 'Send tickets again',
         'resend_button' => 'Send',
         'resend_confirm' => 'You can correct a wrong address here.|All :count orders go to the address they were placed with.',

@@ -126,6 +126,13 @@ return [
     'not_mailed' => 'E-Mail fehlt',
     'refunded' => 'davon :amount erstattet',
     'refund_open' => 'Erstattung unklar',
+    'refund_under_way' => 'Erstattung läuft',
+    'problem' => [
+        'refund_failed' => 'Erstattung fehlgeschlagen',
+        'refund_came_back' => 'Erstattung kam zurück',
+        'paid_twice' => 'doppelt bezahlt',
+        'not_told' => 'Nachricht nicht verschickt',
+    ],
     'all_cancelled' => 'storniert',
     'inactive' => 'nicht im Angebot',
 
@@ -147,7 +154,8 @@ return [
     'refunds_started' => 'Eine Erstattung läuft.|:count Erstattungen laufen.',
     'refund' => [
         'not_possible' => 'Diese Bestellung lässt sich von hier aus nicht erstatten. Bitte beim Zahlungsanbieter nachsehen.',
-        'refused' => 'Der Zahlungsanbieter hat die Erstattung abgelehnt. Die Karten gelten weiter.',
+        'refused' => 'Die Erstattung ging nicht durch, es ist kein Geld geflossen. Die Karten gelten weiter. Warum, sagt der Zahlungsanbieter.',
+        'under_way' => 'Für diese Bestellung läuft schon eine Erstattung. Die nächste geht, sobald sie durch ist.',
         'unclear' => 'Ob die Erstattung angekommen ist, ist unklar. Die Karten sind gesperrt. Bitte beim Zahlungsanbieter nachsehen, bevor du es noch einmal versuchst.',
     ],
 
@@ -155,8 +163,12 @@ return [
         'cancel' => 'Stornieren und erstatten',
         'cancel_which' => 'Welche Karten?',
         'cancel_button' => 'Stornieren und erstatten',
-        'cancel_confirm' => 'Die Karten gelten danach nicht mehr, das Geld geht zurück, und die Plätze sind wieder frei. Schon benutzte Karten bleiben.|Alle noch nicht benutzten Karten dieser :count Bestellungen gelten danach nicht mehr. Das Geld geht zurück, und die Plätze sind wieder frei.',
+        'cancel_confirm' => 'Die Karten gelten danach nicht mehr, und das Geld geht zurück. Die Plätze sind wieder frei, sobald der Zahlungsanbieter das bestätigt. Schon benutzte Karten bleiben.|Alle noch nicht benutzten Karten dieser :count Bestellungen gelten danach nicht mehr, und das Geld geht zurück. Die Plätze sind wieder frei, sobald der Zahlungsanbieter das bestätigt.',
         'cancelled' => 'Eine Karte storniert.|:count Karten storniert.',
+        'refunding' => 'Eine Karte gesperrt, die Erstattung läuft.|:count Karten gesperrt, die Erstattung läuft.',
+        'settle' => 'Als erledigt markieren',
+        'settle_confirm' => 'Der rote Hinweis verschwindet. Sonst ändert sich nichts, es wird auch kein Geld verschickt.',
+        'settled' => 'Erledigt.',
         'resend' => 'Karten noch einmal schicken',
         'resend_button' => 'Schicken',
         'resend_confirm' => 'Eine falsche Adresse kannst du hier gleich verbessern.|Alle :count Bestellungen gehen an die Adresse, die bei ihnen steht.',

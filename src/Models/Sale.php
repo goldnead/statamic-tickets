@@ -6,6 +6,8 @@ use Carbon\CarbonImmutable;
 use Goldnead\BrandContext\Concerns\HasBrand;
 use Goldnead\BrandContext\Scopes\BrandScope;
 use Goldnead\Events\Models\Occurrence;
+use Goldnead\Tickets\Enums\TicketStatus;
+use Goldnead\Tickets\Support\Seats;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\URL;
@@ -110,6 +112,26 @@ class Sale extends Model
     public function free(): int
     {
         return max(0, $this->capacity - $this->taken);
+    }
+
+    /**
+     * What one browser has reserved counts as free for it, or going back from
+     * the payment page would say that the last seats are gone. For display;
+     * {@see Seats} decides.
+     */
+    public function seenBy(string $session): self
+    {
+        $own = $this->tickets()->where('status', TicketStatus::Held->value)
+            ->whereHas('order', fn ($query) => $query->where('buyer_key', Order::buyerKey($session)))
+            ->pluck('type_id')->countBy();
+
+        foreach ([$this, ...$this->types->each->setRelation('sale', $this)] as $counter) {
+            $counter->taken -= $counter === $this ? $own->sum() : $own->get($counter->id, 0);
+            // Not a change anybody may save.
+            $counter->syncOriginalAttribute('taken');
+        }
+
+        return $this;
     }
 
     public function maxPerOrder(): int

@@ -76,6 +76,8 @@ return new class extends Migration
             $table->char('open_key', 64)->nullable()->unique();
             $table->char('buyer_key', 64)->nullable()->index();
             $table->unsignedBigInteger('payment_id')->nullable()->index();
+            // What somebody has to look at, until they have.
+            $table->string('problem', 32)->nullable();
             $table->string('name', 191)->nullable();
             $table->string('email', 191)->nullable()->index();
             $table->string('locale', 12)->nullable();

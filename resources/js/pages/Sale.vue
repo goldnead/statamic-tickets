@@ -171,6 +171,7 @@ function reloadFigures() {
             <template #cell-status="{ row }">
                 <span class="flex flex-wrap gap-2">
                     <Badge pill :color="row.color" :text="row.status" />
+                    <Badge v-if="row.problem" pill color="red" :text="row.problem" />
                     <Badge v-if="row.not_mailed" pill color="amber" :text="__('tickets::cp.not_mailed')" />
                 </span>
             </template>

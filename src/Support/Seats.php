@@ -20,6 +20,19 @@ use RuntimeException;
 class Seats
 {
     /**
+     * Makes everybody else who wants seats of this sale wait for the end of the
+     * transaction.
+     *
+     * For whoever gives seats back: they lock tickets first and count later,
+     * a buyer does it the other way round, and on MySQL the two would wait for
+     * each other.
+     */
+    public function hold(int $saleId): void
+    {
+        DB::table('ticket_sales')->where('id', $saleId)->lockForUpdate()->value('id');
+    }
+
+    /**
      * Takes all of them or none.
      *
      * @param  array<int, int>  $quantities  type id => number
