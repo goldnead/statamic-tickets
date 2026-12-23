@@ -314,6 +314,10 @@ it('keeps the account as long as money is on its way, however long ago the date 
         $sale->occurrence->update(['starts_at' => now()->addDay()]);
         $this->lastOrder()->payment()->update(['status' => Payment::STATUS_PAID, 'paid_at' => now()]);
     }],
+    'paid, and the tickets are going out right now' => [function (Sale $sale) {
+        $sale->occurrence->update(['starts_at' => now()->addDay()]);
+        $this->lastOrder()->payment()->update(['status' => Payment::STATUS_PAID, 'paid_at' => now(), 'fulfilled_at' => now()]);
+    }],
 ]);
 
 it('lets go of the account after a year, when Mollie refunds nothing any more', function () {

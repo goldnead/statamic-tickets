@@ -283,7 +283,8 @@ class MollieConnect
             // are back on sale: https://docs.mollie.com/docs/bank-transfer
             ->where(fn ($query) => $query->whereIn('status', [Payment::STATUS_INITIATED, Payment::STATUS_OPEN])->where('created_at', '>', now()->subDays(30)))
             // Paid, but the tickets did not go out. Mollie calls again.
-            ->orWhere(fn ($query) => $query->where('status', Payment::STATUS_PAID)->whereNull('fulfilled_at')->whereColumn('refunded_cent', '<', 'amount_cent')))
+            ->orWhere(fn ($query) => $query->where('status', Payment::STATUS_PAID)
+                ->whereNull('fulfilled_at')->whereNull('charged_back_at')->whereColumn('refunded_cent', '<', 'amount_cent')))
             ->exists();
 
         if ($isUnsettled) {
@@ -296,7 +297,8 @@ class MollieConnect
         $sales = Sale::query()->withoutGlobalScopes()->whereIn('occurrence_id', $dates->select('id'));
 
         return Order::query()->whereIn('payment_id', $payments->select('id'))->where(fn ($query) => $query
-            ->where('status', OrderStatus::Overbooked->value)
+            // Held as well: the tickets may be going out at this moment.
+            ->whereIn('status', [OrderStatus::Held->value, OrderStatus::Overbooked->value])
             // Every problem but this one is about money.
             ->orWhere('problem', '!=', 'not_told')
             ->orWhereHas('tickets', fn ($query) => $query->where('status', TicketStatus::Valid->value)->where(fn ($query) => $query

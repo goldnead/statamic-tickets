@@ -346,6 +346,12 @@ class BoxOffice
             }
 
             if (! $closed) {
+                // Paid, and the server broke off before the order heard of it.
+                // Without this the seats would go to somebody else.
+                if ($order->refresh()->status === OrderStatus::Held && $payment->isPaid() && $payment->charged_back_at === null && $payment->refunded_cent < $payment->amount_cent) {
+                    $this->confirm($payment);
+                }
+
                 // Paid in the meantime, or still open.
                 return $order->refresh()->status !== OrderStatus::Held;
             }

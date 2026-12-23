@@ -24,6 +24,10 @@ permissions and published views are part of the public API from the first releas
 
 ### Fixed
 
+- When the server broke off right after a payment and the order did not hear of it, the reservation
+  ended a day later and the seats went back on sale. The tickets go out now with the next run of
+  `tickets:release` after the reservation time.
+- An overbooked order is done when the bank has taken all of the money back.
 - A sale could be given a seller of another brand by a request that did not come from the form.
 
 ## [0.1.0] - 2026-12-23

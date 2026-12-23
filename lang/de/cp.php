@@ -188,7 +188,7 @@ return [
         'cancelled' => 'Eine Karte storniert.|:count Karten storniert.',
         'refunding' => 'Eine Karte gesperrt, die Erstattung läuft.|:count Karten gesperrt, die Erstattung läuft.',
         'settle' => 'Als erledigt markieren',
-        'settle_confirm' => 'Nur, wenn du dich schon selbst darum gekümmert hast: Der rote Hinweis verschwindet. Sonst ändert sich nichts, es wird auch kein Geld verschickt.',
+        'settle_confirm' => 'Der rote Hinweis verschwindet. Sonst ändert sich nichts, es wird auch kein Geld verschickt.',
         'settled' => 'Erledigt.',
         'resend' => 'Karten noch einmal schicken',
         'resend_button' => 'Schicken',

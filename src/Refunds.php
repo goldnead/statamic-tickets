@@ -212,14 +212,6 @@ class Refunds
     /** Somebody has dealt with the problem by hand. */
     public function done(Order $order): void
     {
-        // Only when there is no mark any more: "the e-mail did not go out" is
-        // dealt with, and the money may still be owed.
-        if ($order->problem === null && $order->status === OrderStatus::Overbooked) {
-            $this->isRepaid($order);
-
-            return;
-        }
-
         if ($order->problem === self::CAME_BACK) {
             // Paid some other way. Not "refunded": the next refund of the
             // payment is for another ticket and must not find this one counted.
@@ -327,7 +319,12 @@ class Refunds
         }
 
         if ($order->status === OrderStatus::Overbooked) {
-            $this->isRepaid($order);
+            // A bank can take back a part. The rest is still owed.
+            $taken = (int) DB::table('payment_chargebacks')->where('payment_id', $payment->getKey())->sum('amount_cent');
+
+            if ($taken + $payment->refunded_cent >= $payment->amount_cent) {
+                $this->isRepaid($order);
+            }
         }
 
         $this->void($order, $order->validTickets()->pluck('id')->all(), 'chargeback');

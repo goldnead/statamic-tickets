@@ -2,12 +2,11 @@
 
 namespace Goldnead\Tickets\Actions;
 
-use Goldnead\Tickets\Enums\OrderStatus;
 use Goldnead\Tickets\Models\Order;
 use Goldnead\Tickets\Refunds;
 use Statamic\Actions\Action;
 
-/** Takes the red mark off an order once somebody has dealt with it by hand, or paid an overbooked one back. */
+/** Takes the red mark off an order once somebody has dealt with it by hand. */
 class SettleProblem extends Action
 {
     protected static $handle = 'tickets_settle';
@@ -21,7 +20,7 @@ class SettleProblem extends Action
 
     public function visibleTo($item)
     {
-        return $item instanceof Order && ($item->problem !== null || $item->status === OrderStatus::Overbooked);
+        return $item instanceof Order && $item->problem !== null;
     }
 
     public function authorize($user, $item)

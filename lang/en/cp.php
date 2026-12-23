@@ -188,7 +188,7 @@ return [
         'cancelled' => 'One ticket cancelled.|:count tickets cancelled.',
         'refunding' => 'One ticket blocked, the refund is under way.|:count tickets blocked, the refund is under way.',
         'settle' => 'Mark as done',
-        'settle_confirm' => 'Only if you have dealt with it yourself: the red mark goes away. Nothing else changes, and no money is sent.',
+        'settle_confirm' => 'The red mark goes away. Nothing else changes, and no money is sent.',
         'settled' => 'Done.',
         'resend' => 'Send tickets again',
         'resend_button' => 'Send',
