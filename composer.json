@@ -28,7 +28,7 @@
         "goldnead/statamic-events": "^2.9.3",
         "goldnead/statamic-payments": "^1.37",
         "laravel/framework": "^12.40|^13.0",
-        "mollie/mollie-api-php": "^3.0.1",
+        "mollie/mollie-api-php": "^3.5",
         "statamic/cms": "^6.0"
     },
     "conflict": {

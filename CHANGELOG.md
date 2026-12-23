@@ -19,7 +19,7 @@ Run `php artisan migrate` after the update.
 
 ### Changed
 
-- Requires `mollie/mollie-api-php` 3.0.1 (3.0.0 sends the metadata of a payment in the wrong form) and
+- Requires `mollie/mollie-api-php` 3.5 (older ones refuse a refund without a description) and
   `goldnead/statamic-payments` 1.37, which can refund on connected accounts. With `goldnead/statamic-invoices` installed it has to be 2.11 or newer: older ones write an
   invoice in the site's name for what another seller sold.
 - The seller of a sale is fixed once somebody has ordered.
