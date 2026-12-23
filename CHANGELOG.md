@@ -6,7 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Tag names, tag parameters, config keys,
 permissions and published views are part of the public API from the first release.
 
-## [Unreleased]
+## [0.2.0] - 2026-12-23
+
+Run `php artisan migrate` after the update.
 
 ### Added
 
