@@ -1,0 +1,30 @@
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::table('event_tickets', function (Blueprint $table): void {
+            // The row in `payment_refunds` this ticket was paid back with. When
+            // that refund fails after all, this is the ticket it was for.
+            $table->unsignedBigInteger('refund_id')->nullable()->index();
+        });
+
+        Schema::table('ticket_orders', function (Blueprint $table): void {
+            // Several things can be wrong at once.
+            $table->string('problem', 191)->nullable()->change();
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::table('event_tickets', function (Blueprint $table): void {
+            $table->dropIndex(['refund_id']);
+            $table->dropColumn('refund_id');
+        });
+    }
+};

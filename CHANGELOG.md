@@ -6,9 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Tag names, tag parameters, config keys,
 permissions and published views are part of the public API from the first release.
 
-## [0.2.1] - 2026-12-26
+## [0.2.1] - 2026-12-27
+
+Run `php artisan migrate` after the update.
 
 ### Changed
+
+- A ticket remembers which refund it went with. When that refund fails after all, exactly this ticket is
+  marked, and not another one of the same kind.
+- An order can have more than one problem. The worst one is shown, and the next one comes up when it is
+  done.
 
 - A ticket somebody has come in on stays valid when its money goes back, and its seat is not sold
   again. The order is marked "money returned, ticket already used". Taking the check-in back cancels
@@ -31,7 +38,11 @@ permissions and published views are part of the public API from the first releas
   up on what was missed.
 - When the bank took back only a part of the money, the tickets were gone and nobody was told about the
   rest. The order is marked "bank took back a part, please refund the rest".
-- A refund whose answer was lost could cancel another ticket than the chosen one after a second try.
+- A refund whose answer was lost could cancel another ticket than the chosen one after a second try. The
+  provider is asked about the first refund now before a second one is possible.
+- When a refund of the second of two payments came back, nobody was told that the buyer had paid twice
+  again.
+- When an order was paid and refunded before it heard of either, its seats stayed reserved for a day.
 - Taking a check-in back in the same moment as a chargeback could end in a database error.
 - The revenue of a sale still counted used tickets whose money had gone back.
 - An overbooked order could not be refunded any more after a part of it had been.

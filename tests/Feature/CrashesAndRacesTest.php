@@ -15,6 +15,7 @@ use Goldnead\Tickets\Exceptions\RefundFailed;
 use Goldnead\Tickets\Mail\Notice;
 use Goldnead\Tickets\Mail\TicketsMail;
 use Goldnead\Tickets\Models\Order;
+use Goldnead\Tickets\Models\Ticket;
 use Goldnead\Tickets\Refunds;
 use Illuminate\Database\Events\TransactionCommitted;
 use Illuminate\Support\Facades\DB;
@@ -288,6 +289,165 @@ it('leaves a used ticket alone while its money is on the way, and when it comes 
         ->and($ticket->fresh()->cancel_reason)->toBeNull()
         ->and($sale->fresh()->taken)->toBe(1);
 });
+
+it('keeps a lost refund with the ticket it was for, whenever the notice comes', function () {
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [2]);
+    [$first, $second] = $order->tickets->all();
+    [$this->provider->refundFails, $this->provider->refundsLater] = ['lost', true];
+    rescue(fn () => app(Refunds::class)->cancel($order, [$first->id]), report: false);
+    $this->provider->refundFails = null;
+    $this->travel(16)->minutes();
+
+    // Somebody asks for the other ticket. While that is with the provider, its notice about the first one arrives.
+    $this->provider->meanwhile = function () use ($order): void {
+        $this->provider->settleRefund();
+        app(PaymentRefunds::class)->fromProvider($order->payment(), $this->provider->refunds[0]);
+    };
+    rescue(fn () => app(Refunds::class)->cancel($order->fresh(), [$second->id]), report: false);
+
+    expect($first->fresh()->status)->toBe(TicketStatus::Cancelled);
+    $this->travel(16)->minutes();
+    $this->artisan('tickets:release');
+    expect($first->fresh()->admits())->toBeFalse()
+        // The second one is closed exactly if there is a refund for it as well.
+        ->and($second->fresh()->admits())->toBe(count($this->provider->refunds) === 1);
+});
+
+it('says what is owed when a wrong tap is taken back after the bank took a part', function () {
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [2]);
+    app(Door::class)->scan($sale, $order->tickets[0]->code);
+    app(Chargebacks::class)->record($order->payment(), 'chb_1', 1500);
+
+    app(Door::class)->undo($order->tickets[0]->fresh());
+
+    expect($order->validTickets()->count())->toBe(0)
+        ->and($order->fresh()->problem)->toBe('rest_owed');
+});
+
+it('does not count a used ticket that was refunded as paid for', function () {
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [2]);
+    [$paid, $refunded] = $order->tickets->each(fn (Ticket $ticket) => app(Door::class)->scan($sale, $ticket->code))->all();
+    refundOneOnThePaymentsScreen($order);
+    expect($refunded->fresh()->cancel_reason)->toBe('refunded');
+    app(Chargebacks::class)->record($order->payment(), 'chb_1', 1000);
+
+    app(Door::class)->undo($paid->fresh());
+
+    // 5 € are left, and the guest who is inside has had their money back.
+    expect($order->fresh()->problem)->toBe('rest_owed');
+});
+
+it('says so when the server broke off and the ticket had been used', function (array $payment) {
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [1]);
+    app(Door::class)->scan($sale, $order->tickets[0]->code);
+    $order->payment()->update($payment);
+
+    $this->artisan('tickets:release')->assertSuccessful();
+
+    expect($order->fresh()->problem)->toBe('used_and_refunded')
+        ->and($order->validTickets()->count())->toBe(1);
+})->with([
+    'chargeback' => [['charged_back_at' => '2026-12-26 12:00:00']],
+    'refund in the dashboard of the provider' => [['refunded_cent' => 1500, 'refunded_at' => '2026-12-26 12:00:00']],
+]);
+
+it('gives the money that came back to the ticket it was sent for', function () {
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [2]);
+    [$refunded, $used] = $order->tickets->all();
+    app(Refunds::class)->cancel($order, [$refunded->id]);
+    app(Door::class)->scan($sale, $used->code);
+    refundOneOnThePaymentsScreen($order);
+    expect($order->fresh()->problem)->toBe('used_and_refunded');
+
+    app(PaymentRefunds::class)->releaseFailed($order->payment(), $this->provider->refunds[1]);
+
+    // The guest was there and the seller has the money: as if nothing had happened.
+    expect($refunded->fresh()->cancel_reason)->toBe('refunded')
+        ->and($used->fresh()->cancel_reason)->toBeNull()
+        ->and($order->fresh()->problem)->toBeNull();
+
+    app(Door::class)->undo($used->fresh());
+    expect($used->fresh()->admits())->toBeTrue();
+});
+
+it('counts a ticket that was refunded before version 0.2.1', function () {
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [3]);
+    [$first, $second, $third] = $order->tickets->all();
+    app(Refunds::class)->cancel($order, [$first->id]);
+    $first->fresh()->forceFill(['refund_id' => null])->save();
+
+    app(Refunds::class)->cancel($order->fresh(), [$second->id]);
+
+    expect($order->validTickets()->pluck('id')->all())->toBe([$third->id])
+        ->and($order->tickets()->whereNotNull('refund_id')->distinct()->count('refund_id'))->toBe(2);
+});
+
+it('says so when the refund of the second of two payments comes back', function () {
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [1]);
+    // Another payment, for the same order.
+    $this->order($sale, [1], 'browser-2');
+    $second = $this->lastOrder()->payment();
+    $second->forceFill(['status' => Payment::STATUS_PAID, 'paid_at' => now(), 'fulfilled_at' => now(), 'meta' => ['ticket_order' => $order->uuid]])->save();
+    event(new PaymentPaid($second));
+    expect($order->fresh()->problem)->toBe('paid_twice');
+
+    app(PaymentRefunds::class)->record($second, 1500, 're_second');
+    expect($order->fresh()->problem)->toBeNull();
+
+    app(PaymentRefunds::class)->releaseFailed($second->fresh(), ['id' => 're_second', 'amount' => 1500]);
+    expect($order->fresh()->problem)->toBe('paid_twice')->and($order->validTickets()->count())->toBe(1);
+
+    app(Chargebacks::class)->record($second->fresh(), 'chb_1', 1500);
+    expect($order->fresh()->problem)->toBeNull()->and($order->validTickets()->count())->toBe(1);
+});
+
+it('owes nothing any more when the bank takes the rest and the server breaks off', function () {
+    $order = $this->paidOrder($this->sale(), [2]);
+    app(Chargebacks::class)->record($order->payment(), 'chb_1', 1000);
+    expect($order->fresh()->problem)->toBe('rest_owed');
+
+    DB::table('payment_chargebacks')->insert(['payment_id' => $order->payment_id, 'reference' => 'chb_2', 'amount_cent' => 2000, 'created_at' => now()]);
+    $this->artisan('tickets:release')->assertSuccessful();
+
+    expect($order->fresh()->problem)->toBeNull();
+});
+
+it('forgets no problem because of a worse one', function () {
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [2]);
+    app(Door::class)->scan($sale, $order->tickets[0]->code);
+    app(Door::class)->scan($sale, $order->tickets[1]->code);
+    $order->flag('refund_failed');
+
+    refundOneOnThePaymentsScreen($order);
+
+    expect($order->fresh()->problem)->toBe('used_and_refunded');
+});
+
+it('lets nobody in from the moment the refund is asked for', function (bool $fromTicketScreen) {
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [1]);
+    $atTheDoor = null;
+    $scan = function () use ($sale, $order, &$atTheDoor): void {
+        $atTheDoor = app(Door::class)->scan($sale, $order->tickets[0]->code)['result'];
+    };
+    // First its list is read. Then the provider has the request and has not answered.
+    $this->provider->meanwhile = function () use ($scan): void {
+        $this->provider->meanwhile = $scan;
+    };
+
+    $fromTicketScreen ? app(Refunds::class)->cancel($order) : refundOneOnThePaymentsScreen($order);
+
+    expect($atTheDoor)->toBe('cancelled')
+        ->and($order->validTickets()->count())->toBe(0);
+})->with(['from the ticket screen' => true, 'from the payments screen' => false]);
 
 it('gives back the rest of an overbooked order after a part of it', function () {
     $order = $this->paidOrder($this->sale(), [2]);

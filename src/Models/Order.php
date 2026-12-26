@@ -2,14 +2,17 @@
 
 namespace Goldnead\Tickets\Models;
 
+use Closure;
 use Goldnead\StatamicPayments\Models\Payment;
 use Goldnead\StatamicPayments\Support\Money;
 use Goldnead\Tickets\Enums\OrderStatus;
 use Goldnead\Tickets\Enums\TicketStatus;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /**
@@ -37,8 +40,8 @@ use Illuminate\Support\Str;
  */
 class Order extends Model
 {
-    /** What can be wrong with an order, from bad to worse. */
-    private const PROBLEMS = ['not_told', 'used_and_refunded', 'refund_failed', 'refund_came_back', 'rest_owed', 'paid_twice'];
+    /** What can be wrong with an order, the worst first. Kept in this order, with commas. */
+    private const PROBLEMS = ['paid_twice', 'rest_owed', 'refund_came_back', 'refund_failed', 'used_and_refunded', 'not_told'];
 
     protected $table = 'ticket_orders';
 
@@ -94,18 +97,37 @@ class Order extends Model
     }
 
     /**
-     * Says in the Control Panel that somebody has to look: a key of `cp.problem`.
-     * Null when it is done.
+     * What somebody has to look at: a key of `cp.problem`. The worst one, the
+     * others come up when it is done.
      *
-     * There is room for one, and the worse one has it.
+     * @return Attribute<string|null, string|null>
      */
-    public function flag(?string $problem): void
+    protected function problem(): Attribute
     {
-        $worse = array_slice(self::PROBLEMS, 1 + (int) array_search($problem, self::PROBLEMS, true));
+        return Attribute::get(fn (?string $all) => $all === null ? null : Str::before($all, ','));
+    }
 
-        self::query()->whereKey($this->id)
-            ->when($problem !== null, fn ($query) => $query->where(fn ($query) => $query->whereNull('problem')->orWhereNotIn('problem', $worse)))
-            ->update(['problem' => $problem]);
+    /** Says in the Control Panel that somebody has to look. */
+    public function flag(string $problem): void
+    {
+        $this->problems(fn (array $problems) => [...$problems, $problem]);
+    }
+
+    /** These are done, if they were there. */
+    public function settle(string ...$done): void
+    {
+        $this->problems(fn (array $problems) => array_diff($problems, $done));
+    }
+
+    /** @param Closure(list<string>): array<string> $change */
+    private function problems(Closure $change): void
+    {
+        DB::transaction(function () use ($change): void {
+            $all = explode(',', (string) self::query()->whereKey($this->id)->lockForUpdate()->toBase()->value('problem'));
+            $problems = array_intersect(self::PROBLEMS, $change($all));
+
+            self::query()->whereKey($this->id)->update(['problem' => $problems === [] ? null : implode(',', $problems)]);
+        }, 3);
 
         $this->refresh();
     }

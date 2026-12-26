@@ -28,14 +28,20 @@ class FakeProvider implements ClosesCheckout, PaymentGateway, RefundGateway, Ref
     /** Some methods cannot be cancelled, a bank transfer for example. */
     public bool $closes = true;
 
-    /** "rejected": a clear no. "timeout": nobody knows. "down": not even reached. */
+    /** "rejected": a clear no. "timeout": nobody knows, and it never got there. "lost": it did. "down": not even reached. */
     public ?string $refundFails = null;
 
     /** Mollie's usual answer: accepted, and paid out on the next working day. */
     public bool $refundsLater = false;
 
-    /** Happens once, while a payment is being created. */
+    /** Happens once, while the next payment or refund is with the provider, or its list of refunds is being read. */
     public ?Closure $meanwhile = null;
+
+    private function meanwhile(): void
+    {
+        [$meanwhile, $this->meanwhile] = [$this->meanwhile, null];
+        $meanwhile?->__invoke();
+    }
 
     public function provider(): string
     {
@@ -48,9 +54,7 @@ class FakeProvider implements ClosesCheckout, PaymentGateway, RefundGateway, Ref
             throw new RuntimeException('The provider is down.');
         }
 
-        [$meanwhile, $this->meanwhile] = [$this->meanwhile, null];
-        $meanwhile?->__invoke();
-
+        $this->meanwhile();
         $id = 'tr_'.bin2hex(random_bytes(6));
         $this->payments[$id] = ['status' => Payment::STATUS_OPEN, 'payload' => $payload];
 
@@ -88,13 +92,19 @@ class FakeProvider implements ClosesCheckout, PaymentGateway, RefundGateway, Ref
 
     public function refund(string $target, int $amountCent, string $currency, string $token): array
     {
-        if ($this->refundFails !== null) {
+        $this->meanwhile();
+
+        if ($this->refundFails !== null && $this->refundFails !== 'lost') {
             throw $this->refundFails === 'rejected' ? new RefundRejected('No balance.', 422) : new RuntimeException('Timeout.');
         }
 
         $id = 're_'.bin2hex(random_bytes(4));
         $this->refunds[] = ['id' => $id, 'amount' => $amountCent, 'target' => $target, 'token' => $token]
             + ($this->refundsLater ? ['pending' => true] : []);
+
+        if ($this->refundFails === 'lost') {
+            throw new RuntimeException('Timeout.');
+        }
 
         return ['reference' => $id, 'completed' => ! $this->refundsLater];
     }
@@ -116,7 +126,11 @@ class FakeProvider implements ClosesCheckout, PaymentGateway, RefundGateway, Ref
             throw new ProviderUnavailable('The provider is down.');
         }
 
-        return array_values(array_filter($this->refunds, fn (array $refund) => $refund['target'] === $target));
+        $refunds = array_values(array_filter($this->refunds, fn (array $refund) => $refund['target'] === $target));
+        // What the provider says is on its way back while something else happens here.
+        $this->meanwhile();
+
+        return $refunds;
     }
 
     public function lastId(): string

@@ -172,7 +172,8 @@ order has to wait.
 
 If the refund fails, the ticket is valid again, the order is marked and the seller gets an e-mail. If
 nobody knows whether the money went (the connection broke in the middle), the ticket stays blocked
-and the order says "refund unclear". Within the hour the package asks the provider and sorts it out.
+and the order says "refund unclear". Within the hour, or when you try again after 15 minutes, the
+package asks the provider and sorts it out.
 
 A refund started on the payments screen is followed as well: it closes the door at once for the newest
 unused tickets of that kind. One made in the provider's own dashboard cancels the tickets when it

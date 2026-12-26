@@ -373,7 +373,7 @@ class BoxOffice
             if (! $closed) {
                 // Paid, and the server broke off before the order heard of it.
                 // Without this the seats would go to somebody else.
-                if ($order->refresh()->status === OrderStatus::Held && $payment->isPaid() && $payment->charged_back_at === null && $payment->refunded_cent < $payment->amount_cent) {
+                if ($order->refresh()->status === OrderStatus::Held && $payment->isPaid()) {
                     $this->confirm($payment);
                 }
 
@@ -392,14 +392,13 @@ class BoxOffice
      *
      * Payments notes the money and then tells us, once. A server that breaks
      * off in between leaves a buyer who has paid and an order that knows
-     * nothing, released ones included. One the bank has taken money back from
-     * was paid as well, and the seller may still have a part of it.
+     * nothing, released ones included. One whose money is gone again was paid as
+     * well: the seats are free then, and the seller may still have a part of it.
      */
     public function deliver(): void
     {
         $paid = Payment::query()->withoutGlobalScopes()
-            ->where(fn ($query) => $query->where('status', Payment::STATUS_PAID)->orWhereNotNull('charged_back_at'))
-            ->whereColumn('refunded_cent', '<', 'amount_cent')->select('id');
+            ->where(fn ($query) => $query->where('status', Payment::STATUS_PAID)->orWhereNotNull('charged_back_at'))->select('id');
 
         Order::query()->whereIn('status', [OrderStatus::Held->value, OrderStatus::Released->value])->whereIn('payment_id', $paid)
             ->eachById(function (Order $order): void {

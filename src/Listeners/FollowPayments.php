@@ -38,7 +38,7 @@ class FollowPayments
 
     public function handleReversed(RefundReversed $event): void
     {
-        $this->refunds->reversed($event->payment);
+        $this->refunds->reversed($event->payment, $event->refundId);
     }
 
     public function handleChargedBack(PaymentChargedBack $event): void
