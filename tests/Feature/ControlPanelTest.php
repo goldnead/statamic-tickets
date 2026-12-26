@@ -2,6 +2,7 @@
 
 use Goldnead\BrandContext\Models\Brand;
 use Goldnead\StatamicPayments\Support\Chargebacks;
+use Goldnead\StatamicPayments\Support\Refunds as PaymentRefunds;
 use Goldnead\Tickets\Enums\OrderStatus;
 use Goldnead\Tickets\Mail\TicketsMail;
 use Goldnead\Tickets\Models\Sale;
@@ -95,7 +96,7 @@ it('shows a refund that takes its time, and a problem until somebody has dealt w
     $row = fn () => $this->getJson(cp_route('tickets.show', ['ticketSale' => $sale->id]))->assertOk()->json('data.0');
     $run = fn (string $action) => $this->postJson(cp_route('tickets.orders.actions.run'), [
         'action' => $action, 'selections' => [$order->id], 'context' => [],
-        'values' => ['tickets' => [$order->tickets[0]->id], 'seen' => [$order->id => 'paid_twice']],
+        'values' => ['tickets' => [$order->tickets[0]->id], 'seen' => [$order->id => $order->state()]],
     ]);
     $offered = fn () => array_column($this->postJson(cp_route('tickets.orders.actions.bulk'), ['selections' => [$order->id], 'context' => []])->assertOk()->json(), 'handle');
 
@@ -168,6 +169,36 @@ it('calls no ticket valid on paper that the door would refuse', function () {
 
     expect($row(0))->toContain(__('tickets::cp.refund_under_way'))->not->toContain(__('tickets::cp.ticket_status.valid'))
         ->and($row(1))->toContain(__('tickets::cp.ticket_status.valid'));
+});
+
+it('calls no ticket valid on paper whose refund was started on the payments screen just now', function () {
+    $this->signIn();
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [1]);
+    $this->provider->refundsLater = true;
+    refundOneOnThePaymentsScreen($order);
+
+    expect($this->get(cp_route('tickets.guests', ['ticketSale' => $sale->id]))->assertOk()->streamedContent())
+        ->toContain(__('tickets::cp.refund_under_way'))->not->toContain(__('tickets::cp.ticket_status.valid'));
+});
+
+it('does not mark a second debt as done that looks like the first', function () {
+    $order = $this->paidOrder($this->sale(), [2]);
+    $bookings = app(PaymentRefunds::class);
+
+    foreach ($order->tickets as $i => $ticket) {
+        app(Refunds::class)->cancel($order->fresh(), [$ticket->id]);
+    }
+
+    $bookings->releaseFailed($order->payment(), $this->provider->refunds[0]);
+    $seen = $order->state();
+    $bookings->releaseFailed($order->payment(), $this->provider->refunds[1]);
+
+    expect(app(Refunds::class)->done($order, $seen))->toBeFalse()
+        ->and($order->fresh()->problem)->toBe('refund_came_back')
+        ->and($order->tickets()->where('cancel_reason', 'refund_came_back')->count())->toBe(2)
+        ->and(app(Refunds::class)->done($order, $order->state()))->toBeTrue()
+        ->and($order->fresh()->problem)->toBeNull();
 });
 
 it('marks only the problem as done that was on the screen', function () {

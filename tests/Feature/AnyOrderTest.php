@@ -1,6 +1,8 @@
 <?php
 
+use Goldnead\StatamicPayments\Events\PaymentPaid;
 use Goldnead\StatamicPayments\Models\Payment;
+use Goldnead\StatamicPayments\Models\PaymentItem;
 use Goldnead\StatamicPayments\Support\Chargebacks;
 use Goldnead\StatamicPayments\Support\RefundRequests;
 use Goldnead\StatamicPayments\Support\Refunds as PaymentRefunds;
@@ -40,6 +42,9 @@ final class Story
     /** Who has come in with the last step. */
     public ?Ticket $entered = null;
 
+    /** @var list<int> The payments of this order, once there are two. */
+    private array $both = [];
+
     private int $number = 0;
 
     /** @var list<Closure>|null */
@@ -58,15 +63,22 @@ final class Story
         return $this->dice->getInt(1, 100) <= $percent;
     }
 
+    /** The one the tickets were handed out for. */
     public function payment(): Payment
     {
-        return $this->order->payment() ?? throw new LogicException('No payment.');
+        return $this->order->refresh()->payment() ?? throw new LogicException('No payment.');
+    }
+
+    /** The one that was too many: whichever of the two we heard of last. */
+    public function extra(): ?Payment
+    {
+        return count($this->both) < 2 ? null : Payment::query()->whereKey($this->both)->whereKeyNot($this->payment()->id)->firstOrFail();
     }
 
     /** What the seller still has. */
-    public function left(): int
+    public function left(?Payment $payment = null): int
     {
-        $payment = $this->payment();
+        $payment ??= $this->payment();
 
         return $payment->amount_cent - $payment->refunded_cent
             - (int) DB::table('payment_chargebacks')->where('payment_id', $payment->id)->sum('amount_cent');
@@ -77,7 +89,7 @@ final class Story
         // Only a few kinds of steps in one story, or the rare ones never meet.
         $this->kinds ??= array_slice($this->dice->shuffleArray([
             $this->cancel(...), $this->refundOnThePaymentsScreen(...), $this->refundInTheDashboard(...), $this->chargeBack(...), $this->settle(...),
-            $this->comeBack(...), $this->scan(...), $this->scan(...), $this->undo(...), $this->wait(...),
+            $this->comeBack(...), $this->scan(...), $this->scan(...), $this->undo(...), $this->wait(...), $this->payTwice(...),
         ]), 0, $this->dice->getInt(3, 8));
 
         return $this->steps[] = $this->chance(4) ? $this->done() : $this->pick($this->kinds)();
@@ -126,7 +138,8 @@ final class Story
     {
         $payment = $this->payment();
         // The provider counts the ones under way as well.
-        $sent = array_sum(array_column(array_filter($this->provider->refunds, fn (array $refund) => ! ($refund['failed'] ?? false)), 'amount'));
+        $sent = array_sum(array_column(array_filter($this->provider->refunds,
+            fn (array $refund) => $refund['target'] === $payment->provider_id && ! ($refund['failed'] ?? false)), 'amount'));
         $cent = min($this->left(), $payment->amount_cent - $sent, $this->pick([500, 1500, 100000]));
 
         if ($cent <= 0) {
@@ -137,9 +150,7 @@ final class Story
         $this->provider->refunds[] = ['id' => $id, 'amount' => $cent, 'target' => $payment->provider_id, 'token' => ''];
 
         if ($this->chance(30)) {
-            // Noted, and the server broke off before anybody was told.
-            DB::table('payment_refunds')->insert(['payment_id' => $payment->id, 'reference' => $id, 'amount_cent' => $cent, 'booked_cent' => $cent, 'created_at' => now()]);
-            $payment->forceFill(['refunded_cent' => $payment->refunded_cent + $cent, 'refunded_at' => now()])->save();
+            $this->noteRefund($payment, $id, $cent);
 
             return "dashboard refund {$cent}, nobody told";
         }
@@ -162,8 +173,7 @@ final class Story
         $id = 'chb_'.++$this->number;
 
         if ($this->chance(30)) {
-            DB::table('payment_chargebacks')->insert(['payment_id' => $this->order->payment_id, 'reference' => $id, 'amount_cent' => $cent, 'created_at' => now()]);
-            Payment::query()->whereKey($this->order->payment_id)->whereNull('charged_back_at')->update(['charged_back_at' => now()]);
+            $this->noteChargeback($this->payment(), $id, $cent);
 
             return "chargeback {$cent}, nobody told";
         }
@@ -214,6 +224,62 @@ final class Story
         return "{$this->provider->refunds[$index]['id']} came back";
     }
 
+    /** The order is paid a second time, and later the money of that goes back, one way or the other. */
+    private function payTwice(): string
+    {
+        $extra = $this->extra();
+
+        if ($extra === null) {
+            $first = $this->payment();
+            $second = $first->replicate(['checkout_key', 'refunded_cent', 'refunded_at', 'charged_back_at'])
+                ->forceFill(['provider_id' => 'tr_second_'.$first->id, 'status' => Payment::STATUS_PAID, 'paid_at' => now(), 'fulfilled_at' => now()]);
+            $second->save();
+            $first->items->each(fn (PaymentItem $item) => $item->replicate()->forceFill(['payment_id' => $second->id])->save());
+            $this->both = [$first->id, $second->id];
+
+            // Or the server broke off, or the bank was quicker than the notice.
+            if ($isTold = $this->chance(50)) {
+                event(new PaymentPaid($second));
+            }
+
+            return 'paid twice'.($isTold ? '' : ', nobody told');
+        }
+
+        $cent = min($this->left($extra), $this->pick([500, 100000]));
+
+        if ($cent <= 0) {
+            return 'extra payment: nothing left';
+        }
+
+        $id = 'extra_'.++$this->number;
+        $isTold = $this->chance(70);
+        $told = $isTold ? '' : ', nobody told';
+
+        if ($this->chance(50)) {
+            $isTold ? app(Chargebacks::class)->record($extra, $id, $cent) : $this->noteChargeback($extra, $id, $cent);
+
+            return "chargeback {$cent} of the extra payment{$told}";
+        }
+
+        $this->provider->refunds[] = ['id' => $id, 'amount' => $cent, 'target' => $extra->provider_id, 'token' => ''];
+        $isTold ? app(PaymentRefunds::class)->record($extra, $cent, $id) : $this->noteRefund($extra, $id, $cent);
+
+        return "dashboard refund {$cent} of the extra payment{$told}";
+    }
+
+    /** Payments has it, and the server broke off before anybody was told. */
+    private function noteRefund(Payment $payment, string $id, int $cent): void
+    {
+        DB::table('payment_refunds')->insert(['payment_id' => $payment->id, 'reference' => $id, 'amount_cent' => $cent, 'booked_cent' => $cent, 'created_at' => now()]);
+        $payment->forceFill(['refunded_cent' => $payment->refunded_cent + $cent, 'refunded_at' => now()])->save();
+    }
+
+    private function noteChargeback(Payment $payment, string $id, int $cent): void
+    {
+        DB::table('payment_chargebacks')->insert(['payment_id' => $payment->id, 'reference' => $id, 'amount_cent' => $cent, 'created_at' => now()]);
+        Payment::query()->whereKey($payment->id)->whereNull('charged_back_at')->update(['charged_back_at' => now()]);
+    }
+
     private function scan(): string
     {
         $ticket = $this->pick($this->order->tickets()->get()->all());
@@ -239,13 +305,14 @@ final class Story
 
     private function done(): string
     {
-        $problem = $this->order->fresh()->problem;
+        $order = $this->order->fresh();
+        $problem = $order->problem;
 
         if ($problem === null) {
             return 'done: no problem';
         }
 
-        app(Refunds::class)->done($this->order, $problem);
+        app(Refunds::class)->done($order, $order->state());
         $this->done[] = $problem;
 
         return "done: {$problem}";
@@ -327,6 +394,12 @@ function expectMoneyToBeRight(Story $story, string $which): void
     test()->assertSame(0, DB::table('payment_refund_requests')->where('payment_id', $payment->id)->count(), $say('A refund is still open'));
     test()->assertSame(0, $valid->whereNotNull('refund_requested_at')->count(), $say('A ticket is still marked'));
 
+    if (($extra = $story->extra()) !== null && $story->left($extra) > 0) {
+        test()->assertContains('paid_twice', [...$problems, ...$story->done], $say('Paid twice, and nobody says so'));
+    } else {
+        test()->assertNotContains('paid_twice', $problems, $say('Not paid twice any more'));
+    }
+
     if ($order->status !== OrderStatus::Paid) {
         test()->assertSame($left > 0 ? OrderStatus::Overbooked : OrderStatus::Refunded, $order->status, $say('Overbooked or not'));
 
@@ -340,6 +413,11 @@ function expectMoneyToBeRight(Story $story, string $which): void
         test()->assertTrue($isMoney($problems) || $isMoney($story->done), $say('Money is owed and nobody says so'));
     } else {
         test()->assertNotContains('rest_owed', $problems, $say('Nothing is owed any more'));
+    }
+
+    // Who believes one of these pays by hand, and the buyer has the money already.
+    if ($left <= 0 || ($payment->charged_back_at !== null && ! $isTooMuch)) {
+        test()->assertSame([], array_intersect(['rest_owed', 'refund_came_back', 'refund_failed'], $problems), $say('It says pay, and nothing is owed'));
     }
 
     // Somebody has a ticket and the seller has no money for it. A goodwill refund does that.

@@ -20,26 +20,30 @@ return new class extends Migration
             ->pluck('payment_id', 'id');
 
         foreach ($orders as $orderId => $paymentId) {
-            $left = DB::table('event_tickets')->where('order_id', $orderId)->where('cancel_reason', 'refunded')->whereNull('refund_id')
-                ->orderBy('cancelled_at')->orderByDesc('id')->get(['id', 'type_id']);
-            $note = function (iterable $tickets, int $refundId) use (&$left): void {
-                $ids = collect($tickets)->pluck('id');
-                DB::table('event_tickets')->whereIn('id', $ids)->update(['refund_id' => $refundId]);
-                $left = $left->whereNotIn('id', $ids);
-            };
-            $refunds = DB::table('payment_refunds')->where('payment_id', $paymentId)->whereNull('reversed_at')->orderBy('id')->get(['id', 'lines']);
+            // MySQL keeps what was written when an update breaks off. An order
+            // is done or it is not, and the next try goes on from there.
+            DB::transaction(fn () => $this->order($orderId, $paymentId));
+        }
+    }
 
-            foreach ($refunds->whereNotNull('lines') as $refund) {
-                foreach (json_decode($refund->lines, true, flags: JSON_THROW_ON_ERROR) as $line) {
-                    $product = (string) DB::table('payment_items')->where('id', $line['payment_item_id'])->value('product');
-                    $typeId = DB::table('ticket_types')->where('uuid', Str::after($product, 'ticket:'))->value('id');
-                    $note($left->where('type_id', $typeId)->take($line['quantity']), $refund->id);
-                }
-            }
+    private function order(int $orderId, int $paymentId): void
+    {
+        $tickets = fn () => DB::table('event_tickets')->where('order_id', $orderId)->where('cancel_reason', 'refunded');
+        $refunds = DB::table('payment_refunds')->where('payment_id', $paymentId)->whereNull('reversed_at')->orderBy('id')->get(['id', 'lines']);
 
-            if ($last = $refunds->whereNull('lines')->last()) {
-                $note($left, $last->id);
+        foreach ($refunds->whereNotNull('lines') as $refund) {
+            foreach (json_decode($refund->lines, true, flags: JSON_THROW_ON_ERROR) as $line) {
+                $product = (string) DB::table('payment_items')->where('id', $line['payment_item_id'])->value('product');
+                $typeId = DB::table('ticket_types')->where('uuid', Str::after($product, 'ticket:'))->value('id');
+                $missing = $line['quantity'] - $tickets()->where('type_id', $typeId)->where('refund_id', $refund->id)->count();
+                $ids = $tickets()->where('type_id', $typeId)->whereNull('refund_id')
+                    ->orderBy('cancelled_at')->orderByDesc('id')->limit(max(0, $missing))->pluck('id');
+                DB::table('event_tickets')->whereIn('id', $ids)->update(['refund_id' => $refund->id]);
             }
+        }
+
+        if ($last = $refunds->whereNull('lines')->last()) {
+            $tickets()->whereNull('refund_id')->update(['refund_id' => $last->id]);
         }
     }
 };

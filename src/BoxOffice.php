@@ -20,7 +20,6 @@ use Goldnead\Tickets\Support\Quote;
 use Goldnead\Tickets\Support\Seats;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use RuntimeException;
 use Throwable;
@@ -281,22 +280,14 @@ class BoxOffice
 
             $this->refunds->catchUp($payment);
 
+            if ((int) $order->payment_id !== (int) $payment->getKey()) {
+                $this->refunds->paidTwice($order, $payment);
+            }
+
             return [$order->refresh(), $isNew];
         }, 3);
 
         if (! $isNew) {
-            if ((int) $order->payment_id !== (int) $payment->getKey()) {
-                Log::error('statamic-tickets: an order was paid twice. The second payment has to be refunded.', [
-                    'order' => $order->uuid, 'first_payment' => $order->payment_id, 'second_payment' => $payment->getKey(),
-                ]);
-
-                // Two payments of nothing are no problem, and neither is one
-                // the bank has taken care of.
-                if ($payment->amount_cent > $payment->refunded_cent && $payment->charged_back_at === null) {
-                    $order->flag('paid_twice');
-                }
-            }
-
             return;
         }
 
@@ -394,16 +385,21 @@ class BoxOffice
      * off in between leaves a buyer who has paid and an order that knows
      * nothing, released ones included. One whose money is gone again was paid as
      * well: the seats are free then, and the seller may still have a part of it.
+     * The second payment of an order can be lost in the same way.
      */
     public function deliver(): void
     {
-        $paid = Payment::query()->withoutGlobalScopes()
-            ->where(fn ($query) => $query->where('status', Payment::STATUS_PAID)->orWhereNotNull('charged_back_at'))->select('id');
-
-        Order::query()->whereIn('status', [OrderStatus::Held->value, OrderStatus::Released->value])->whereIn('payment_id', $paid)
-            ->eachById(function (Order $order): void {
+        Payment::query()->withoutGlobalScopes()->whereLike('product', self::HANDLE.'%')
+            ->where(fn ($query) => $query->where('status', Payment::STATUS_PAID)->orWhereNotNull('charged_back_at'))
+            ->whereNotIn('id', Order::query()->whereNotNull('payment_id')
+                ->whereNotIn('status', [OrderStatus::Held->value, OrderStatus::Released->value])->select('payment_id'))
+            ->whereNotIn('id', DB::table('ticket_extra_payments')->select('payment_id'))
+            ->eachById(function (Payment $payment): void {
                 try {
-                    $this->confirm($order->payment() ?? throw new RuntimeException("statamic-tickets: the payment of order {$order->uuid} is gone."));
+                    // Payments itself shows the ones whose order is not there.
+                    if (Order::query()->where('uuid', Order::uuidIn($payment))->exists()) {
+                        $this->confirm($payment);
+                    }
                 } catch (Throwable $e) {
                     // One order that fails must not keep the others waiting.
                     report($e);

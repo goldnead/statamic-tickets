@@ -85,6 +85,16 @@ class Order extends Model
     }
 
     /**
+     * All payments that were started for this order, paid or not.
+     *
+     * @return Builder<Payment>
+     */
+    public function payments(): Builder
+    {
+        return Payment::query()->withoutGlobalScopes()->where('meta->ticket_order', $this->uuid);
+    }
+
+    /**
      * Which order a payment is for. Null when it is for something else.
      *
      * Checked, because Postgres throws when it is asked for a uuid that is none.
@@ -105,6 +115,22 @@ class Order extends Model
     protected function problem(): Attribute
     {
         return Attribute::get(fn (?string $all) => $all === null ? null : Str::before($all, ','));
+    }
+
+    /**
+     * A fingerprint of what somebody sees who looks at this order: its problems,
+     * its tickets and its money. Another one as soon as anything happens to them.
+     */
+    public function state(): string
+    {
+        $payments = $this->payments()->orderBy('id')->toBase()->get(['id', 'status', 'refunded_cent']);
+
+        return hash('sha256', (string) json_encode([
+            self::query()->whereKey($this->id)->toBase()->value('problem'),
+            $this->tickets()->toBase()->get(['id', 'status', 'cancel_reason', 'refund_id']),
+            $payments,
+            DB::table('payment_chargebacks')->whereIn('payment_id', $payments->pluck('id'))->orderBy('id')->pluck('amount_cent', 'id'),
+        ]));
     }
 
     /** Says in the Control Panel that somebody has to look. */

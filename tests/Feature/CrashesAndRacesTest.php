@@ -246,7 +246,7 @@ it('does not sell the seat of somebody who is sitting on it', function (Closure 
         ->and(__('tickets::cp.problem.used_and_refunded'))->not->toContain('tickets::');
 
     // Somebody has dealt with it. It does not come up again by itself.
-    app(Refunds::class)->done($order, 'used_and_refunded');
+    app(Refunds::class)->done($order, $order->state());
     app(Door::class)->scan($sale, $ticket->code);
     event(new PaymentPaid($order->payment()));
     $this->travel(20)->minutes();
@@ -284,7 +284,7 @@ it('leaves a used ticket alone while its money is on the way, and when it comes 
 
     // The seller has the money again and the guest was there: nothing is owed.
     app(PaymentRefunds::class)->releaseFailed($order->payment(), $this->provider->refunds[0]);
-    app(Refunds::class)->done($order, $order->fresh()->problem);
+    app(Refunds::class)->done($order, $order->state());
     expect($order->fresh()->problem)->toBeNull()
         ->and($ticket->fresh()->cancel_reason)->toBeNull()
         ->and($sale->fresh()->taken)->toBe(1);
@@ -401,6 +401,62 @@ it('knows after the update which refund a ticket went with', function () {
         ->and($first->fresh()->cancel_reason)->toBe('refund_came_back')
         ->and($order->fresh()->problem)->toBe('refund_came_back');
 });
+
+it('goes on where an update broke off', function () {
+    $order = $this->paidOrder($this->sale(), [3]);
+    [$first, $second] = $order->tickets->all();
+    app(Refunds::class)->cancel($order, [$first->id]);
+    $this->travel(1)->minutes();
+    app(Refunds::class)->cancel($order->fresh(), [$second->id]);
+    $before = $order->tickets()->pluck('refund_id', 'id')->all();
+    // MySQL keeps what a migration has written when it breaks off.
+    updateFromVersion020($order);
+    $second->fresh()->forceFill(['refund_id' => null])->save();
+
+    (require __DIR__.'/../../database/migrations/2026_12_26_000002_tell_which_refund_old_tickets_went_with.php')->up();
+
+    expect($order->tickets()->pluck('refund_id', 'id')->all())->toBe($before);
+});
+
+it('says so when the bank takes a part of a second payment before anybody heard of it', function () {
+    $order = $this->paidOrder($this->sale(), [1]);
+    $second = $order->payment()->replicate(['checkout_key'])->forceFill(['provider_id' => 'tr_second']);
+    $second->save();
+
+    app(Chargebacks::class)->record($second, 'chb_1', 500);
+    expect($order->fresh()->problem)->toBe('paid_twice');
+
+    app(Chargebacks::class)->record($second->fresh(), 'chb_2', 1000);
+    expect($order->fresh()->problem)->toBeNull();
+});
+
+it('finds a second payment nobody told us about, and says so once', function () {
+    $order = $this->paidOrder($this->sale(), [1]);
+    $second = $order->payment()->replicate(['checkout_key'])->forceFill(['provider_id' => 'tr_second']);
+    $second->save();
+
+    $this->artisan('tickets:release')->assertSuccessful();
+    expect($order->fresh()->problem)->toBe('paid_twice')->and($order->validTickets()->count())->toBe(1);
+
+    // Paid back by hand. The provider repeats itself, and the scheduler runs on.
+    app(Refunds::class)->done($order, $order->state());
+    event(new PaymentPaid($second));
+    $this->artisan('tickets:release')->assertSuccessful();
+
+    expect($order->fresh()->problem)->toBeNull();
+});
+
+it('asks nobody to pay what the bank has taken already', function (int $cent, ?string $problem) {
+    $order = $this->paidOrder($this->sale(), [2]);
+    app(Refunds::class)->cancel($order, [$order->tickets[0]->id]);
+    app(PaymentRefunds::class)->releaseFailed($order->payment(), $this->provider->refunds[0]);
+    expect($order->fresh()->problem)->toBe('refund_came_back');
+
+    app(Chargebacks::class)->record($order->payment(), 'chb_1', $cent);
+
+    // One debt, one mark.
+    expect($order->fresh()->getRawOriginal('problem'))->toBe($problem);
+})->with(['everything' => [3000, null], 'a part' => [1000, 'rest_owed']]);
 
 it('knows after the update which refund took everything that was left', function () {
     $order = $this->paidOrder($this->sale(), [3]);

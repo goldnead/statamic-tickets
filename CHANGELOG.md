@@ -16,8 +16,8 @@ Run `php artisan migrate` after the update.
   marked, and not another one of the same kind.
 - An order can have more than one problem. The worst one is shown, and the next one comes up when it is
   done.
-- **Mark as done** names the problem it is about. If another one has turned up in the meantime, it stays,
-  and you are asked to look again.
+- **Mark as done** names the problem it is about. If anything has happened to the order in the meantime,
+  nothing is marked, and you are asked to look again.
 - A ticket somebody has come in on stays valid when its money goes back, and its seat is not sold
   again. The order is marked "money returned, ticket already used". Taking the check-in back cancels
   the ticket.
@@ -43,7 +43,11 @@ Run `php artisan migrate` after the update.
   provider is asked about the first refund now before a second one is possible.
 - The guest list as CSV called a ticket valid while its refund was under way. It says so now.
 - When a refund of the second of two payments came back, nobody was told that the buyer had paid twice
-  again.
+  again. Nor was anybody when the server broke off right after the second payment, or when the bank took
+  back a part of it. "Paid twice" goes once the seller has nothing left of it, and does not come back
+  after it was marked as done.
+- After a refund that came back, a chargeback left "refund came back" on the order, although the bank had
+  taken the money. Whoever paid by hand then paid twice.
 - When an order was paid and refunded before it heard of either, its seats stayed reserved for a day.
 - Taking a check-in back in the same moment as a chargeback could end in a database error.
 - The revenue of a sale still counted used tickets whose money had gone back.

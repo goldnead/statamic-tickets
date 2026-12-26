@@ -6,6 +6,7 @@ use Goldnead\StatamicPayments\Support\Money;
 use Goldnead\Tickets\Enums\TicketStatus;
 use Goldnead\Tickets\Models\Sale;
 use Goldnead\Tickets\Models\Ticket;
+use Goldnead\Tickets\Refunds;
 use Illuminate\Support\Str;
 
 /**
@@ -16,6 +17,11 @@ class GuestList
 {
     public static function write(Sale $sale, string $target): void
     {
+        // The door looks at the money for every ticket. Paper cannot, so this
+        // is the moment, and not the next run of the scheduler.
+        app(Refunds::class)->recover();
+        app(Refunds::class)->follow();
+
         $zone = $sale->occurrence->effectiveTimezone();
         $file = fopen($target, 'w');
 

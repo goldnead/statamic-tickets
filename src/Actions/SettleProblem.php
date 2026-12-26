@@ -44,7 +44,7 @@ class SettleProblem extends Action
     /** What the question on the screen is about. Something else may go wrong before it is answered. */
     protected function fieldItems()
     {
-        return ['seen' => ['type' => 'hidden', 'default' => $this->items->pluck('problem', 'id')->all()]];
+        return ['seen' => ['type' => 'hidden', 'default' => $this->items->mapWithKeys(fn (Order $order) => [$order->id => $order->state()])->all()]];
     }
 
     public function run($items, $values)

@@ -54,6 +54,9 @@ class Refunds
     /** The bank took back a part, the tickets are gone, and the seller still has the rest. */
     private const REST = 'rest_owed';
 
+    /** The seller has the money of a payment that was one too many. */
+    private const TWICE = 'paid_twice';
+
     public function __construct(private Seats $seats) {}
 
     /**
@@ -299,9 +302,11 @@ class Refunds
         $gone = Payment::query()->withoutGlobalScopes()->where(fn ($query) => $query->whereNotNull('charged_back_at')
             ->orWhere(fn ($query) => $query->where('refunded_cent', '>', 0)->whereColumn('refunded_cent', '>=', 'amount_cent')));
 
+        Order::query()->whereLike('problem', '%'.self::TWICE.'%')->eachById(fn (Order $order) => $this->settlePaidTwice($order));
+
         Order::query()->whereIn('payment_id', $gone->select('id'))->where(fn ($query) => $query
             ->where('status', OrderStatus::Overbooked->value)
-            ->orWhereLike('problem', '%'.self::REST.'%')
+            ->orWhereNotNull('problem')
             // Without a reason nobody has dealt with it. A free ticket may
             // outlive the refund of the others.
             ->orWhereHas('tickets', fn ($query) => $query->where('status', TicketStatus::Valid->value)->whereNull('cancel_reason')->where('price_cent', '>', 0)))
@@ -364,10 +369,7 @@ class Refunds
         $isFull = $payment->refunded_cent >= $payment->amount_cent;
 
         if (! $this->paysFor($payment, $order)) {
-            // Paid twice, and this is the payment that was one too many.
-            if ($isFull) {
-                $order->settle('paid_twice');
-            }
+            $this->settlePaidTwice($order);
 
             return;
         }
@@ -424,15 +426,16 @@ class Refunds
     /**
      * Somebody has dealt with the problem by hand.
      *
-     * @param  string|null  $problem  The one they saw.
-     * @return bool False when it is another one by now. That one stays.
+     * @param  string|null  $seen  {@see Order::state()} when they looked.
+     * @return bool False when something has happened since. They have to look again.
      */
-    public function done(Order $order, ?string $problem): bool
+    public function done(Order $order, ?string $seen): bool
     {
-        return DB::transaction(function () use ($order, $problem): bool {
+        return DB::transaction(function () use ($order, $seen): bool {
             $order = Order::query()->whereKey($order->id)->lockForUpdate()->firstOrFail();
+            $problem = $order->problem;
 
-            if ($problem === null || $order->problem !== $problem) {
+            if ($problem === null || $order->state() !== $seen) {
                 return false;
             }
 
@@ -526,7 +529,8 @@ class Refunds
         $this->withOrderOf($payment, function (Order $order) use ($payment, $refundId): void {
             if (! $this->paysFor($payment, $order)) {
                 // The payment that was one too many is here again.
-                $order->flag('paid_twice');
+                $order->flag(self::TWICE);
+                $this->settlePaidTwice($order);
 
                 return;
             }
@@ -547,7 +551,8 @@ class Refunds
             $isOwed = Ticket::query()->whereKey($gone->where('price_cent', '>', 0)->modelKeys())
                 ->update(['cancel_reason' => self::CAME_BACK, 'refund_id' => null]) > 0;
 
-            if ($isOwed || $used->isEmpty()) {
+            // Once the bank has taken money, balance() says what is owed.
+            if (($isOwed || $used->isEmpty()) && $payment->charged_back_at === null) {
                 $this->report($order, self::CAME_BACK);
             }
         });
@@ -560,9 +565,7 @@ class Refunds
             $isAllGone = $this->left($payment) <= 0;
 
             if (! $this->paysFor($payment, $order)) {
-                if ($isAllGone) {
-                    $order->settle('paid_twice');
-                }
+                $this->settlePaidTwice($order);
 
                 return;
             }
@@ -581,7 +584,8 @@ class Refunds
      * person has to.
      *
      * Worked out from the money and the tickets as they are now, every time one
-     * of the two changes. What was used is paid for.
+     * of the two changes. What was used is paid for, and so is what somebody
+     * has settled by hand.
      */
     private function balance(Order $order, Payment $payment): void
     {
@@ -589,12 +593,51 @@ class Refunds
             return;
         }
 
+        // One debt, one mark. What an earlier refund did not bring back is a
+        // part of the rest, or the bank has taken it.
+        $order->tickets()->where('cancel_reason', self::CAME_BACK)->update(['cancel_reason' => self::BANK]);
+        $order->settle('refund_failed', self::CAME_BACK);
+
         $tickets = $order->tickets()->get();
         $isOpen = $tickets->contains(fn (Ticket $ticket) => $ticket->price_cent > 0
             && $ticket->status === TicketStatus::Cancelled && $ticket->cancel_reason === self::BANK);
-        $used = $tickets->where('status', TicketStatus::Valid)->where('cancel_reason', '!=', 'refunded')->sum('price_cent');
+        $paidFor = $tickets->filter(fn (Ticket $ticket) => $ticket->status === TicketStatus::Valid
+            ? $ticket->cancel_reason !== 'refunded'
+            : $ticket->cancel_reason === 'cancelled')->sum('price_cent');
 
-        $isOpen && $this->taken($payment) > 0 && $this->left($payment) > $used ? $order->flag(self::REST) : $order->settle(self::REST);
+        $isOpen && $this->taken($payment) > 0 && $this->left($payment) > $paidFor ? $order->flag(self::REST) : $order->settle(self::REST);
+    }
+
+    /**
+     * This order had been paid before, so the money of this payment has to go
+     * back. Said once: a mark somebody has taken off does not come back because
+     * the provider repeats itself. The caller holds the payment.
+     */
+    public function paidTwice(Order $order, Payment $payment): void
+    {
+        if (DB::table('ticket_extra_payments')->insertOrIgnore(['payment_id' => $payment->getKey()]) === 0) {
+            return;
+        }
+
+        Log::error('statamic-tickets: an order was paid twice. The second payment has to be refunded.', [
+            'order' => $order->uuid, 'first_payment' => $order->payment_id, 'second_payment' => $payment->getKey(),
+        ]);
+
+        // Two payments of nothing are no problem.
+        if ($this->left($payment) > 0) {
+            $order->flag(self::TWICE);
+        }
+    }
+
+    /** The mark goes as soon as the seller has nothing left of any payment that was one too many. */
+    private function settlePaidTwice(Order $order): void
+    {
+        $extra = $order->payments()->whereKeyNot($order->payment_id)
+            ->where(fn ($query) => $query->where('status', Payment::STATUS_PAID)->orWhereNotNull('charged_back_at'))->get();
+
+        if ($extra->every(fn (Payment $payment) => $this->left($payment) <= 0)) {
+            $order->settle(self::TWICE);
+        }
     }
 
     /** What the bank has taken back. Zero as well when the provider did not say how much. */
