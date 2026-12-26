@@ -16,7 +16,8 @@ Run `php artisan migrate` after the update.
   marked, and not another one of the same kind.
 - An order can have more than one problem. The worst one is shown, and the next one comes up when it is
   done.
-
+- **Mark as done** names the problem it is about. If another one has turned up in the meantime, it stays,
+  and you are asked to look again.
 - A ticket somebody has come in on stays valid when its money goes back, and its seat is not sold
   again. The order is marked "money returned, ticket already used". Taking the check-in back cancels
   the ticket.
@@ -40,6 +41,7 @@ Run `php artisan migrate` after the update.
   rest. The order is marked "bank took back a part, please refund the rest".
 - A refund whose answer was lost could cancel another ticket than the chosen one after a second try. The
   provider is asked about the first refund now before a second one is possible.
+- The guest list as CSV called a ticket valid while its refund was under way. It says so now.
 - When a refund of the second of two payments came back, nobody was told that the buyer had paid twice
   again.
 - When an order was paid and refunded before it heard of either, its seats stayed reserved for a day.

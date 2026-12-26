@@ -267,7 +267,7 @@ it('counts right after somebody has paid a refund that came back by hand', funct
     $this->provider->settleRefund(failed: true);
     app(PaymentRefunds::class)->releaseFailed($order->payment(), $this->provider->refunds[0]);
 
-    app(Refunds::class)->done($order->fresh());
+    app(Refunds::class)->done($order, 'refund_came_back');
     expect($order->fresh()->problem)->toBeNull();
 
     // The next refund is for another ticket.
@@ -304,7 +304,7 @@ it('does not hide a double payment behind other problems', function () {
     expect($order->fresh()->problem)->toBe('paid_twice');
 
     // The one problem is dealt with, so the other one comes up.
-    app(Refunds::class)->done($order->fresh());
+    app(Refunds::class)->done($order, 'paid_twice');
     expect($order->fresh()->problem)->toBe('refund_came_back');
 });
 
@@ -406,7 +406,7 @@ it('is done with an overbooked order when the bank has taken all of the money ba
     app(Chargebacks::class)->record($order->payment(), 'chb_1', 500);
     expect($order->fresh()->status)->toBe(OrderStatus::Overbooked);
 
-    app(Refunds::class)->done($order->fresh());
+    app(Refunds::class)->done($order, $order->fresh()->problem);
     expect($order->fresh()->status)->toBe(OrderStatus::Overbooked);
 
     DB::table('payment_chargebacks')->update(['amount_cent' => 3000]);

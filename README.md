@@ -179,6 +179,10 @@ A refund started on the payments screen is followed as well: it closes the door 
 unused tickets of that kind. One made in the provider's own dashboard cancels the tickets when it
 returns the whole amount. Any smaller amount, such as 5 € for a bad seat, leaves them valid.
 
+**Refund here and not in Mollie's dashboard.** Mollie says nothing about a refund made there until it is
+carried out, usually on the next working day, and until then the tickets open the door. Somebody who
+comes in on one of them is found afterwards: the order says "money returned, ticket already used".
+
 A ticket somebody has come in on is never cancelled, and its seat is not sold again. If its money goes
 back all the same, by a refund on the payments screen or by the bank, the order says "money returned,
 ticket already used". If the check-in was a wrong tap, taking it back cancels the ticket.

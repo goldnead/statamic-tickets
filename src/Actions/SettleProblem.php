@@ -4,6 +4,7 @@ namespace Goldnead\Tickets\Actions;
 
 use Goldnead\Tickets\Models\Order;
 use Goldnead\Tickets\Refunds;
+use RuntimeException;
 use Statamic\Actions\Action;
 
 /** Takes the red mark off an order once somebody has dealt with it by hand. */
@@ -35,12 +36,24 @@ class SettleProblem extends Action
 
     public function confirmationText()
     {
-        return __('tickets::cp.action.settle_confirm');
+        return __('tickets::cp.action.settle_confirm', [
+            'problem' => $this->items->map(fn (Order $order) => __('tickets::cp.problem.'.$order->problem))->unique()->join(', '),
+        ]);
+    }
+
+    /** What the question on the screen is about. Something else may go wrong before it is answered. */
+    protected function fieldItems()
+    {
+        return ['seen' => ['type' => 'hidden', 'default' => $this->items->pluck('problem', 'id')->all()]];
     }
 
     public function run($items, $values)
     {
-        $items->each(fn (Order $order) => app(Refunds::class)->done($order));
+        $changed = $items->reject(fn (Order $order) => app(Refunds::class)->done($order, $values['seen'][$order->id] ?? null));
+
+        if ($changed->isNotEmpty()) {
+            throw new RuntimeException(__('tickets::cp.action.settle_changed', ['orders' => $changed->map->number()->join(', ')]));
+        }
 
         return __('tickets::cp.action.settled');
     }

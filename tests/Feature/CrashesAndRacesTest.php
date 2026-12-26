@@ -246,7 +246,7 @@ it('does not sell the seat of somebody who is sitting on it', function (Closure 
         ->and(__('tickets::cp.problem.used_and_refunded'))->not->toContain('tickets::');
 
     // Somebody has dealt with it. It does not come up again by itself.
-    app(Refunds::class)->done($order->fresh());
+    app(Refunds::class)->done($order, 'used_and_refunded');
     app(Door::class)->scan($sale, $ticket->code);
     event(new PaymentPaid($order->payment()));
     $this->travel(20)->minutes();
@@ -284,7 +284,7 @@ it('leaves a used ticket alone while its money is on the way, and when it comes 
 
     // The seller has the money again and the guest was there: nothing is owed.
     app(PaymentRefunds::class)->releaseFailed($order->payment(), $this->provider->refunds[0]);
-    app(Refunds::class)->done($order->fresh());
+    app(Refunds::class)->done($order, $order->fresh()->problem);
     expect($order->fresh()->problem)->toBeNull()
         ->and($ticket->fresh()->cancel_reason)->toBeNull()
         ->and($sale->fresh()->taken)->toBe(1);
@@ -375,17 +375,46 @@ it('gives the money that came back to the ticket it was sent for', function () {
     expect($used->fresh()->admits())->toBeTrue();
 });
 
-it('counts a ticket that was refunded before version 0.2.1', function () {
-    $sale = $this->sale();
-    $order = $this->paidOrder($sale, [3]);
-    [$first, $second, $third] = $order->tickets->all();
-    app(Refunds::class)->cancel($order, [$first->id]);
-    $first->fresh()->forceFill(['refund_id' => null])->save();
+/** Version 0.2.0 did not write down which refund a ticket went with. The update finds out. */
+function updateFromVersion020(Order $order): void
+{
+    $order->tickets()->update(['refund_id' => null]);
+    (require __DIR__.'/../../database/migrations/2026_12_26_000002_tell_which_refund_old_tickets_went_with.php')->up();
+}
 
+it('knows after the update which refund a ticket went with', function () {
+    $order = $this->paidOrder($this->sale(), [3, 1]);
+    [$first, $second, $third, $other] = $order->tickets->all();
+    app(Refunds::class)->cancel($order, [$first->id]);
+    app(Refunds::class)->cancel($order->fresh(), [$other->id]);
+    $before = $order->tickets()->pluck('refund_id', 'id')->all();
+
+    updateFromVersion020($order);
+    expect($order->tickets()->pluck('refund_id', 'id')->all())->toBe($before);
+
+    // The first one comes back, and then the second ticket is refunded: not mixed up.
+    $this->provider->refunds[0]['failed'] = true;
+    app(PaymentRefunds::class)->releaseFailed($order->payment(), $this->provider->refunds[0]);
     app(Refunds::class)->cancel($order->fresh(), [$second->id]);
 
     expect($order->validTickets()->pluck('id')->all())->toBe([$third->id])
-        ->and($order->tickets()->whereNotNull('refund_id')->distinct()->count('refund_id'))->toBe(2);
+        ->and($first->fresh()->cancel_reason)->toBe('refund_came_back')
+        ->and($order->fresh()->problem)->toBe('refund_came_back');
+});
+
+it('knows after the update which refund took everything that was left', function () {
+    $order = $this->paidOrder($this->sale(), [3]);
+    // One ticket, then in the dashboard of the provider 5 € for a bad seat, and the rest.
+    app(Refunds::class)->cancel($order, [$order->tickets[0]->id]);
+    $this->travel(1)->minutes();
+    app(PaymentRefunds::class)->record($order->payment(), 500, 're_seat');
+    app(PaymentRefunds::class)->record($order->payment(), 2500, 're_rest');
+    $before = $order->tickets()->pluck('refund_id', 'id')->all();
+    expect($before)->not->toContain(null)->and(array_unique($before))->toHaveCount(2);
+
+    updateFromVersion020($order);
+
+    expect($order->tickets()->pluck('refund_id', 'id')->all())->toBe($before);
 });
 
 it('says so when the refund of the second of two payments comes back', function () {

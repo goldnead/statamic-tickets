@@ -36,7 +36,10 @@ class GuestList
                 Money::display($ticket->price_cent, $ticket->order->currency),
                 $ticket->shortCode(),
                 $ticket->order->number(),
-                __('tickets::cp.ticket_status.'.$ticket->status->value),
+                // The door refuses it already, and paper must not say otherwise.
+                $ticket->status === TicketStatus::Valid && ! $ticket->admits()
+                    ? __('tickets::cp.refund_under_way')
+                    : __('tickets::cp.ticket_status.'.$ticket->status->value),
                 (string) $ticket->order->created_at?->copy()->setTimezone($zone)->format('d.m.Y H:i'),
                 (string) $ticket->checked_in_at?->copy()->setTimezone($zone)->format('d.m.Y H:i'),
             ]));

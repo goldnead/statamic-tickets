@@ -414,29 +414,39 @@ class Refunds
      */
     private function payOut(Order $order, array $ticketIds, ?int $refundId): int
     {
-        $tickets = fn (string $reason) => $order->tickets()->whereKey($ticketIds)->where('cancel_reason', $reason);
-
-        // Version 0.2.0 did not remember which refund a ticket went with.
-        $tickets('refunded')->whereNull('refund_id')->update(['refund_id' => $refundId]);
-        $paidOut = $tickets(self::CAME_BACK)->update(['cancel_reason' => 'refunded', 'refund_id' => $refundId]);
+        $paidOut = $order->tickets()->whereKey($ticketIds)->where('cancel_reason', self::CAME_BACK)
+            ->update(['cancel_reason' => 'refunded', 'refund_id' => $refundId]);
         $this->void($order, $ticketIds, 'refunded', $refundId);
 
         return $paidOut;
     }
 
-    /** Somebody has dealt with the problem by hand. */
-    public function done(Order $order): void
+    /**
+     * Somebody has dealt with the problem by hand.
+     *
+     * @param  string|null  $problem  The one they saw.
+     * @return bool False when it is another one by now. That one stays.
+     */
+    public function done(Order $order, ?string $problem): bool
     {
-        $problem = $order->problem;
+        return DB::transaction(function () use ($order, $problem): bool {
+            $order = Order::query()->whereKey($order->id)->lockForUpdate()->firstOrFail();
 
-        if ($problem === self::CAME_BACK || $problem === self::REST) {
-            // Paid some other way. Not "refunded": the next refund of the
-            // payment is for another ticket and must not find this one.
-            $order->tickets()->where('status', TicketStatus::Cancelled->value)
-                ->where('cancel_reason', $problem === self::REST ? self::BANK : self::CAME_BACK)->update(['cancel_reason' => 'cancelled']);
-        }
+            if ($problem === null || $order->problem !== $problem) {
+                return false;
+            }
 
-        $order->settle((string) $problem);
+            if ($problem === self::CAME_BACK || $problem === self::REST) {
+                // Paid some other way. Not "refunded": the next refund of the
+                // payment is for another ticket and must not find this one.
+                $order->tickets()->where('status', TicketStatus::Cancelled->value)
+                    ->where('cancel_reason', $problem === self::REST ? self::BANK : self::CAME_BACK)->update(['cancel_reason' => 'cancelled']);
+            }
+
+            $order->settle($problem);
+
+            return true;
+        }, 3);
     }
 
     /**
@@ -454,17 +464,14 @@ class Refunds
     {
         $all = $order->tickets()->lockForUpdate()->get();
         $gone = collect();
-        // From version 0.2.0: refunded, and nobody wrote down with what.
-        $isLoose = fn (Ticket $ticket) => $refundId !== null && $ticket->cancel_reason === 'refunded' && $ticket->refund_id === null;
 
         foreach ($refunded as $typeId => $quantity) {
             $ofType = $all->where('type_id', $typeId);
 
             $gone = $gone->concat($ofType
-                ->filter(fn (Ticket $ticket) => $ticket->cancel_reason === self::CAME_BACK || $isLoose($ticket)
+                ->filter(fn (Ticket $ticket) => $ticket->cancel_reason === self::CAME_BACK
                     || ($ticket->status === TicketStatus::Valid && $ticket->cancel_reason === null))
                 ->sortByDesc(fn (Ticket $ticket) => [
-                    $isLoose($ticket),
                     $ticket->refund_requested_at?->getTimestamp() ?? 0,
                     $ticket->cancel_reason === self::CAME_BACK,
                     $ticket->checked_in_at === null,

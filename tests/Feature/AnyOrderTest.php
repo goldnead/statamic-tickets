@@ -245,7 +245,7 @@ final class Story
             return 'done: no problem';
         }
 
-        app(Refunds::class)->done($this->order->fresh());
+        app(Refunds::class)->done($this->order, $problem);
         $this->done[] = $problem;
 
         return "done: {$problem}";

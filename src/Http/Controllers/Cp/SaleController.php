@@ -183,7 +183,7 @@ class SaleController extends Controller
         // For a concert that takes place this would be a very expensive click.
         abort_unless($sale->occurrence->isCancelled(), 409);
 
-        $orders = $this->refundable($sale)->pluck('id');
+        $orders = $this->refundable($sale)->orderBy('id')->pluck('id');
         $orders->each(fn (int $id) => RefundOrder::dispatch($id));
 
         return back()->with('success', trans_choice('tickets::cp.refunds_started', $orders->count()));

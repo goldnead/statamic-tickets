@@ -1,10 +1,12 @@
 <?php
 
 use Goldnead\BrandContext\Models\Brand;
+use Goldnead\StatamicPayments\Support\Chargebacks;
 use Goldnead\Tickets\Enums\OrderStatus;
 use Goldnead\Tickets\Mail\TicketsMail;
 use Goldnead\Tickets\Models\Sale;
 use Goldnead\Tickets\Models\Seller;
+use Goldnead\Tickets\Refunds;
 use Illuminate\Support\Facades\Mail;
 
 /** What the form sends. */
@@ -92,7 +94,8 @@ it('shows a refund that takes its time, and a problem until somebody has dealt w
     $order = $this->paidOrder($sale, [2]);
     $row = fn () => $this->getJson(cp_route('tickets.show', ['ticketSale' => $sale->id]))->assertOk()->json('data.0');
     $run = fn (string $action) => $this->postJson(cp_route('tickets.orders.actions.run'), [
-        'action' => $action, 'selections' => [$order->id], 'values' => ['tickets' => [$order->tickets[0]->id]], 'context' => [],
+        'action' => $action, 'selections' => [$order->id], 'context' => [],
+        'values' => ['tickets' => [$order->tickets[0]->id], 'seen' => [$order->id => 'paid_twice']],
     ]);
     $offered = fn () => array_column($this->postJson(cp_route('tickets.orders.actions.bulk'), ['selections' => [$order->id], 'context' => []])->assertOk()->json(), 'handle');
 
@@ -151,6 +154,42 @@ it('writes a guest list no spreadsheet will run', function () {
     $csv = $this->get(cp_route('tickets.guests', ['ticketSale' => $sale->id]))->assertOk()->streamedContent();
 
     expect($csv)->toStartWith("\u{FEFF}")->toContain("'=HYPERLINK")->toContain('gast@example.test');
+});
+
+it('calls no ticket valid on paper that the door would refuse', function () {
+    $this->signIn();
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [2]);
+    $this->provider->refundsLater = true;
+    app(Refunds::class)->cancel($order, [$order->tickets[0]->id]);
+
+    $csv = $this->get(cp_route('tickets.guests', ['ticketSale' => $sale->id]))->assertOk()->streamedContent();
+    $row = fn (int $ticket) => (string) collect(explode("\n", $csv))->first(fn (string $row) => str_contains($row, $order->tickets[$ticket]->shortCode()));
+
+    expect($row(0))->toContain(__('tickets::cp.refund_under_way'))->not->toContain(__('tickets::cp.ticket_status.valid'))
+        ->and($row(1))->toContain(__('tickets::cp.ticket_status.valid'));
+});
+
+it('marks only the problem as done that was on the screen', function () {
+    $this->signIn();
+    $order = $this->paidOrder($this->sale(), [2]);
+    $order->flag('not_told');
+    $offer = fn () => collect($this->postJson(cp_route('tickets.orders.actions.bulk'), ['selections' => [$order->id], 'context' => []])->json())
+        ->firstWhere('handle', 'tickets_settle');
+    $confirm = fn (array $offer) => $this->postJson(cp_route('tickets.orders.actions.run'), [
+        'action' => 'tickets_settle', 'selections' => [$order->id], 'values' => $offer['values'], 'context' => [],
+    ])->assertOk();
+    $seen = $offer();
+    expect($seen['confirmationText'])->toContain(__('tickets::cp.problem.not_told'));
+
+    // While the question is on the screen, the bank takes a part back.
+    app(Chargebacks::class)->record($order->payment(), 'chb_1', 1000);
+
+    $confirm($seen)->assertJsonPath('success', false);
+    expect($order->fresh()->problem)->toBe('rest_owed');
+
+    $confirm($offer())->assertJsonPath('success', true);
+    expect($order->fresh()->problem)->toBe('not_told');
 });
 
 it('asks for the right permission', function () {
