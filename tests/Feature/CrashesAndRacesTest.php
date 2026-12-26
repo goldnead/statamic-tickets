@@ -55,6 +55,25 @@ function breakOffAfterThePayment(Order $order): void
     $order->payment()->update(['status' => Payment::STATUS_PAID, 'paid_at' => now(), 'fulfilled_at' => now()]);
 }
 
+/**
+ * Payments has noted what the bank took, and nobody was told.
+ *
+ * When a listener throws, payments takes `charged_back_at` off again until the
+ * provider repeats itself. The money is gone all the same.
+ */
+function breakOffAfterTheChargeback(Order $order, bool $aListenerThrew, int $cent = 1500): void
+{
+    DB::table('payment_chargebacks')->insert(['payment_id' => $order->payment_id, 'reference' => 'chb_1', 'amount_cent' => $cent, 'created_at' => now()]);
+    $order->payment()->update(['charged_back_at' => $aListenerThrew ? null : now()]);
+}
+
+/** The ways money goes back without a word to us. */
+dataset('money goes back, nobody told', [
+    'chargeback' => [fn (Order $order) => breakOffAfterTheChargeback($order, false)],
+    'chargeback, and a listener threw' => [fn (Order $order) => breakOffAfterTheChargeback($order, true)],
+    'refund in the dashboard of the provider' => [fn (Order $order) => $order->payment()->update(['refunded_cent' => 1500, 'refunded_at' => now()])],
+]);
+
 it('hands the tickets out when the money for a released order came and the server broke off', function (int $capacity, OrderStatus $expected) {
     $sale = $this->sale(['capacity' => $capacity]);
     $this->order($sale, [2], 'late');
@@ -142,10 +161,10 @@ it('owes nothing when the bank leaves the money for the ticket that was used', f
         ->and($order->fresh()->problem)->toBe('used_and_refunded');
 });
 
-it('lets nobody in whose money is gone when the server broke off before it told us', function (array $payment, bool $atTheDoor) {
+it('lets nobody in whose money is gone when the server broke off before it told us', function (Closure $goBack, bool $atTheDoor) {
     $sale = $this->sale();
     $order = $this->paidOrder($sale, [1]);
-    $order->payment()->update($payment);
+    $goBack($order);
 
     if ($atTheDoor) {
         expect(app(Door::class)->scan($sale, $order->tickets[0]->code)['result'])->toBe('cancelled');
@@ -154,10 +173,34 @@ it('lets nobody in whose money is gone when the server broke off before it told 
     }
 
     expect($order->validTickets()->count())->toBe(0)->and($sale->fresh()->taken)->toBe(0);
-})->with([
-    'chargeback' => [['charged_back_at' => '2026-12-26 12:00:00']],
-    'refund in the dashboard of the provider' => [['refunded_cent' => 1500, 'refunded_at' => '2026-12-26 12:00:00']],
-])->with(['at the door' => true, 'a minute later' => false]);
+})->with('money goes back, nobody told')->with(['at the door' => true, 'a minute later' => false]);
+
+it('sends no money after the bank has taken it', function () {
+    $order = $this->paidOrder($this->sale(), [1]);
+    breakOffAfterTheChargeback($order, true);
+
+    expect(fn () => app(Refunds::class)->cancel($order))->toThrow(RefundFailed::class)
+        ->and($this->provider->refunds)->toBe([]);
+});
+
+it('asks nobody to pay what is on its way back already', function (bool $arrives) {
+    $order = $this->paidOrder($this->sale(), [2]);
+    $this->provider->refundsLater = true;
+    app(Refunds::class)->cancel($order, [$order->tickets[0]->id]);
+
+    // One ticket is being refunded, and the bank takes the money for the other one.
+    app(Chargebacks::class)->record($order->payment(), 'chb_1', 1500);
+    $this->artisan('tickets:release')->assertSuccessful();
+    expect($order->fresh()->problem)->toBeNull();
+
+    unset($this->provider->refunds[0]['pending']);
+    $arrives || $this->provider->refunds[0]['failed'] = true;
+    $this->travel(61)->minutes();
+    $this->artisan('tickets:refunds')->assertSuccessful();
+    $this->artisan('tickets:release')->assertSuccessful();
+
+    expect($order->fresh()->problem)->toBe($arrives ? null : 'rest_owed');
+})->with(['it arrives' => true, 'it comes to nothing' => false]);
 
 it('closes the door for the ticket that is being refunded, not for the one that was refused', function () {
     $sale = $this->sale();
@@ -246,7 +289,7 @@ it('does not sell the seat of somebody who is sitting on it', function (Closure 
         ->and(__('tickets::cp.problem.used_and_refunded'))->not->toContain('tickets::');
 
     // Somebody has dealt with it. It does not come up again by itself.
-    app(Refunds::class)->done($order, $order->state());
+    app(Refunds::class)->done($order, $order->fresh()->state());
     app(Door::class)->scan($sale, $ticket->code);
     event(new PaymentPaid($order->payment()));
     $this->travel(20)->minutes();
@@ -284,7 +327,7 @@ it('leaves a used ticket alone while its money is on the way, and when it comes 
 
     // The seller has the money again and the guest was there: nothing is owed.
     app(PaymentRefunds::class)->releaseFailed($order->payment(), $this->provider->refunds[0]);
-    app(Refunds::class)->done($order, $order->state());
+    app(Refunds::class)->done($order, $order->fresh()->state());
     expect($order->fresh()->problem)->toBeNull()
         ->and($ticket->fresh()->cancel_reason)->toBeNull()
         ->and($sale->fresh()->taken)->toBe(1);
@@ -340,20 +383,17 @@ it('does not count a used ticket that was refunded as paid for', function () {
     expect($order->fresh()->problem)->toBe('rest_owed');
 });
 
-it('says so when the server broke off and the ticket had been used', function (array $payment) {
+it('says so when the server broke off and the ticket had been used', function (Closure $goBack) {
     $sale = $this->sale();
     $order = $this->paidOrder($sale, [1]);
     app(Door::class)->scan($sale, $order->tickets[0]->code);
-    $order->payment()->update($payment);
+    $goBack($order);
 
     $this->artisan('tickets:release')->assertSuccessful();
 
     expect($order->fresh()->problem)->toBe('used_and_refunded')
         ->and($order->validTickets()->count())->toBe(1);
-})->with([
-    'chargeback' => [['charged_back_at' => '2026-12-26 12:00:00']],
-    'refund in the dashboard of the provider' => [['refunded_cent' => 1500, 'refunded_at' => '2026-12-26 12:00:00']],
-]);
+})->with('money goes back, nobody told');
 
 it('gives the money that came back to the ticket it was sent for', function () {
     $sale = $this->sale();
@@ -439,7 +479,7 @@ it('finds a second payment nobody told us about, and says so once', function () 
     expect($order->fresh()->problem)->toBe('paid_twice')->and($order->validTickets()->count())->toBe(1);
 
     // Paid back by hand. The provider repeats itself, and the scheduler runs on.
-    app(Refunds::class)->done($order, $order->state());
+    app(Refunds::class)->done($order, $order->fresh()->state());
     event(new PaymentPaid($second));
     $this->artisan('tickets:release')->assertSuccessful();
 

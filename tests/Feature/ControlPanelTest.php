@@ -191,14 +191,25 @@ it('does not mark a second debt as done that looks like the first', function () 
     }
 
     $bookings->releaseFailed($order->payment(), $this->provider->refunds[0]);
-    $seen = $order->state();
+    $seen = $order->fresh()->state();
     $bookings->releaseFailed($order->payment(), $this->provider->refunds[1]);
 
     expect(app(Refunds::class)->done($order, $seen))->toBeFalse()
         ->and($order->fresh()->problem)->toBe('refund_came_back')
         ->and($order->tickets()->where('cancel_reason', 'refund_came_back')->count())->toBe(2)
-        ->and(app(Refunds::class)->done($order, $order->state()))->toBeTrue()
+        ->and(app(Refunds::class)->done($order, $order->fresh()->state()))->toBeTrue()
         ->and($order->fresh()->problem)->toBeNull();
+});
+
+it('asks about the problem it has loaded, whatever turns up while it builds the question', function () {
+    $order = $this->paidOrder($this->sale(), [1]);
+    $order->flag('not_told');
+    // Loaded for the question. Then the buyer pays a second time.
+    $shown = $order->fresh();
+    $order->flag('paid_twice');
+
+    expect(app(Refunds::class)->done($shown, $shown->state()))->toBeFalse()
+        ->and($order->fresh()->problem)->toBe('paid_twice');
 });
 
 it('marks only the problem as done that was on the screen', function () {

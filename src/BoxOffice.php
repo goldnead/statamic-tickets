@@ -390,7 +390,8 @@ class BoxOffice
     public function deliver(): void
     {
         Payment::query()->withoutGlobalScopes()->whereLike('product', self::HANDLE.'%')
-            ->where(fn ($query) => $query->where('status', Payment::STATUS_PAID)->orWhereNotNull('charged_back_at'))
+            ->where(fn ($query) => $query->where('status', Payment::STATUS_PAID)
+                ->orWhereIn('id', DB::table('payment_chargebacks')->select('payment_id')))
             ->whereNotIn('id', Order::query()->whereNotNull('payment_id')
                 ->whereNotIn('status', [OrderStatus::Held->value, OrderStatus::Released->value])->select('payment_id'))
             ->whereNotIn('id', DB::table('ticket_extra_payments')->select('payment_id'))

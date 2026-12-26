@@ -277,7 +277,16 @@ final class Story
     private function noteChargeback(Payment $payment, string $id, int $cent): void
     {
         DB::table('payment_chargebacks')->insert(['payment_id' => $payment->id, 'reference' => $id, 'amount_cent' => $cent, 'created_at' => now()]);
-        Payment::query()->whereKey($payment->id)->whereNull('charged_back_at')->update(['charged_back_at' => now()]);
+
+        // Or a listener threw, and payments has taken it off again.
+        if ($this->chance(50)) {
+            Payment::query()->whereKey($payment->id)->whereNull('charged_back_at')->update(['charged_back_at' => now()]);
+        }
+    }
+
+    public function isChargedBack(): bool
+    {
+        return DB::table('payment_chargebacks')->where('payment_id', $this->payment()->id)->exists();
     }
 
     private function scan(): string
@@ -360,7 +369,7 @@ function expectSeatsAndDoorToBeRight(Story $story, string $which): void
     if ($story->entered !== null) {
         $payment = $story->payment();
         $onItsWay = (int) DB::table('payment_refund_requests')->where('payment_id', $payment->id)->sum('amount_cent');
-        $isGone = $payment->refunded_cent + $onItsWay >= $payment->amount_cent || $payment->charged_back_at !== null;
+        $isGone = $payment->refunded_cent + $onItsWay >= $payment->amount_cent || $story->isChargedBack();
         test()->assertFalse($isGone && $story->entered->price_cent > 0, "Somebody came in for nothing, {$which}".$story->tell());
     }
 
@@ -416,7 +425,7 @@ function expectMoneyToBeRight(Story $story, string $which): void
     }
 
     // Who believes one of these pays by hand, and the buyer has the money already.
-    if ($left <= 0 || ($payment->charged_back_at !== null && ! $isTooMuch)) {
+    if ($left <= 0 || ($story->isChargedBack() && ! $isTooMuch)) {
         test()->assertSame([], array_intersect(['rest_owed', 'refund_came_back', 'refund_failed'], $problems), $say('It says pay, and nothing is owed'));
     }
 
@@ -425,7 +434,7 @@ function expectMoneyToBeRight(Story $story, string $which): void
     // Less than nothing is left when a refund was under way while the bank took the money.
     test()->assertLessThanOrEqual(max(0, $left) + $goodwill, $good, $say('A ticket without money'));
 
-    if ($payment->charged_back_at !== null || $payment->refunded_cent >= $payment->amount_cent) {
+    if ($story->isChargedBack() || $payment->refunded_cent >= $payment->amount_cent) {
         test()->assertSame(0, $valid->whereNull('checked_in_at')->where('price_cent', '>', 0)->count(), $say('A ticket still opens the door'));
     }
 
@@ -436,7 +445,7 @@ function expectMoneyToBeRight(Story $story, string $which): void
     }
 
     // Every refund that names tickets has them, and each ticket went once.
-    if ($payment->charged_back_at === null && ! in_array('refund_came_back', $story->done, true)) {
+    if (! $story->isChargedBack() && ! in_array('refund_came_back', $story->done, true)) {
         foreach (DB::table('payment_refunds')->where('payment_id', $payment->id)->whereNull('reversed_at')->whereNotNull('lines')->get() as $booking) {
             $quantity = array_sum(array_column(json_decode($booking->lines, true), 'quantity'));
             test()->assertSame($quantity, $tickets->where('refund_id', $booking->id)->where('price_cent', '>', 0)->count(), $say("Refund {$booking->reference} and its tickets"));

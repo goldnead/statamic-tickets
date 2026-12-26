@@ -120,13 +120,15 @@ class Order extends Model
     /**
      * A fingerprint of what somebody sees who looks at this order: its problems,
      * its tickets and its money. Another one as soon as anything happens to them.
+     *
+     * The problems as they were loaded, because those are the ones on the screen.
      */
     public function state(): string
     {
         $payments = $this->payments()->orderBy('id')->toBase()->get(['id', 'status', 'refunded_cent']);
 
         return hash('sha256', (string) json_encode([
-            self::query()->whereKey($this->id)->toBase()->value('problem'),
+            $this->getRawOriginal('problem'),
             $this->tickets()->toBase()->get(['id', 'status', 'cancel_reason', 'refund_id']),
             $payments,
             DB::table('payment_chargebacks')->whereIn('payment_id', $payments->pluck('id'))->orderBy('id')->pluck('amount_cent', 'id'),

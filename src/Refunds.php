@@ -232,7 +232,7 @@ class Refunds
     {
         $requests = app(RefundRequests::class);
 
-        if ($payment === null || ! $requests->enabled($payment)) {
+        if ($payment === null || $this->isChargedBack($payment) || ! $requests->enabled($payment)) {
             throw new RefundFailed(__('tickets::cp.refund.not_possible'));
         }
 
@@ -265,7 +265,7 @@ class Refunds
     {
         $this->refunded($payment);
 
-        if ($payment->charged_back_at !== null) {
+        if ($this->isChargedBack($payment)) {
             $this->chargedBack($payment);
         }
     }
@@ -288,7 +288,7 @@ class Refunds
                 return;
             }
 
-            if ($payment->charged_back_at !== null || ($payment->refunded_cent > 0 && $payment->refunded_cent >= $payment->amount_cent)) {
+            if ($this->isChargedBack($payment) || ($payment->refunded_cent > 0 && $payment->refunded_cent >= $payment->amount_cent)) {
                 $this->catchUp($payment);
             }
 
@@ -299,7 +299,8 @@ class Refunds
     /** Every minute: orders that have not heard that all of their money is gone, or the rest of it, because nobody told us. */
     public function recover(): void
     {
-        $gone = Payment::query()->withoutGlobalScopes()->where(fn ($query) => $query->whereNotNull('charged_back_at')
+        $gone = Payment::query()->withoutGlobalScopes()->where(fn ($query) => $query
+            ->whereIn('id', DB::table('payment_chargebacks')->select('payment_id'))
             ->orWhere(fn ($query) => $query->where('refunded_cent', '>', 0)->whereColumn('refunded_cent', '>=', 'amount_cent')));
 
         Order::query()->whereLike('problem', '%'.self::TWICE.'%')->eachById(fn (Order $order) => $this->settlePaidTwice($order));
@@ -307,6 +308,9 @@ class Refunds
         Order::query()->whereIn('payment_id', $gone->select('id'))->where(fn ($query) => $query
             ->where('status', OrderStatus::Overbooked->value)
             ->orWhereNotNull('problem')
+            // A refund that was under way when the bank came may have come to
+            // nothing, and then its money is owed after all.
+            ->orWhereHas('tickets', fn ($query) => $query->where('status', TicketStatus::Cancelled->value)->where('cancel_reason', self::BANK)->where('price_cent', '>', 0))
             // Without a reason nobody has dealt with it. A free ticket may
             // outlive the refund of the others.
             ->orWhereHas('tickets', fn ($query) => $query->where('status', TicketStatus::Valid->value)->whereNull('cancel_reason')->where('price_cent', '>', 0)))
@@ -552,7 +556,7 @@ class Refunds
                 ->update(['cancel_reason' => self::CAME_BACK, 'refund_id' => null]) > 0;
 
             // Once the bank has taken money, balance() says what is owed.
-            if (($isOwed || $used->isEmpty()) && $payment->charged_back_at === null) {
+            if (($isOwed || $used->isEmpty()) && ! $this->isChargedBack($payment)) {
                 $this->report($order, self::CAME_BACK);
             }
         });
@@ -589,7 +593,7 @@ class Refunds
      */
     private function balance(Order $order, Payment $payment): void
     {
-        if ($payment->charged_back_at === null || $order->status !== OrderStatus::Paid || ! $this->paysFor($payment, $order)) {
+        if (! $this->isChargedBack($payment) || $order->status !== OrderStatus::Paid || ! $this->paysFor($payment, $order)) {
             return;
         }
 
@@ -604,8 +608,12 @@ class Refunds
         $paidFor = $tickets->filter(fn (Ticket $ticket) => $ticket->status === TicketStatus::Valid
             ? $ticket->cancel_reason !== 'refunded'
             : $ticket->cancel_reason === 'cancelled')->sum('price_cent');
+        // What is on its way back must not be sent again by hand.
+        $onItsWay = (int) DB::table('payment_refund_requests')->where('payment_id', $payment->getKey())->sum('amount_cent');
 
-        $isOpen && $this->taken($payment) > 0 && $this->left($payment) > $paidFor ? $order->flag(self::REST) : $order->settle(self::REST);
+        $isOpen && $this->taken($payment) > 0 && $this->left($payment) - $onItsWay > $paidFor
+            ? $order->flag(self::REST)
+            : $order->settle(self::REST);
     }
 
     /**
@@ -632,12 +640,29 @@ class Refunds
     /** The mark goes as soon as the seller has nothing left of any payment that was one too many. */
     private function settlePaidTwice(Order $order): void
     {
-        $extra = $order->payments()->whereKeyNot($order->payment_id)
-            ->where(fn ($query) => $query->where('status', Payment::STATUS_PAID)->orWhereNotNull('charged_back_at'))->get();
+        DB::transaction(function () use ($order): void {
+            // Before the look at the money, or a refund that comes back in
+            // between sets the mark and this takes it off again.
+            Order::query()->whereKey($order->id)->lockForUpdate()->first();
 
-        if ($extra->every(fn (Payment $payment) => $this->left($payment) <= 0)) {
-            $order->settle(self::TWICE);
-        }
+            $extra = $order->payments()->whereKeyNot($order->payment_id)->where(fn ($query) => $query
+                ->where('status', Payment::STATUS_PAID)
+                ->orWhereIn('id', DB::table('payment_chargebacks')->select('payment_id')))->get();
+
+            if ($extra->every(fn (Payment $payment) => $this->left($payment) <= 0)) {
+                $order->settle(self::TWICE);
+            }
+        }, 3);
+    }
+
+    /**
+     * Whether the bank has taken any of it. Not `charged_back_at`: when a
+     * listener throws, payments takes that off again until the provider repeats
+     * itself, and the money is gone all the same.
+     */
+    private function isChargedBack(Payment $payment): bool
+    {
+        return DB::table('payment_chargebacks')->where('payment_id', $payment->getKey())->exists();
     }
 
     /** What the bank has taken back. Zero as well when the provider did not say how much. */

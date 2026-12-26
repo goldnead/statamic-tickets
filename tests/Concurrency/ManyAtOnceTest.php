@@ -15,6 +15,7 @@ use Goldnead\Tickets\Models\Sale;
 use Goldnead\Tickets\Models\Ticket;
 use Goldnead\Tickets\Refunds;
 use Goldnead\Tickets\Support\Quote;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -288,6 +289,44 @@ it('takes a wrong tap back while the bank takes the money', function () {
         ->and($order->tickets()->where('status', TicketStatus::Cancelled->value)->whereNull('checked_in_at')->count())->toBe(2);
     expectSeatsToAddUp($sale);
 })->repeat(5);
+
+it('keeps saying "paid twice" when the refund comes back while the scheduler runs', function () {
+    $order = $this->paidOrder($this->sale(), [1]);
+    $second = $order->payment()->replicate(['checkout_key'])->forceFill(['provider_id' => 'tr_second']);
+    $second->save();
+    app(BoxOffice::class)->confirm($second);
+    app(PaymentRefunds::class)->record($second, 1500, 're_second');
+    // The scheduler had picked the order before the mark went.
+    $order->flag('paid_twice');
+    $signal = sys_get_temp_dir().'/tickets-signal-'.bin2hex(random_bytes(6));
+
+    $answers = $this->atOnce(2, function (int $i) use ($second, $signal) {
+        if ($i === 0) {
+            // Stops for a moment after it has seen that the money is back.
+            DB::listen(function (QueryExecuted $query) use ($signal): void {
+                if (str_contains($query->sql, 'meta') && ! file_exists($signal)) {
+                    touch($signal);
+                    usleep(500_000);
+                }
+            });
+            app(Refunds::class)->recover();
+
+            return file_exists($signal) ? 'done' : 'never looked';
+        }
+
+        for ($wait = 0; $wait < 500 && ! file_exists($signal); $wait++) {
+            usleep(10_000);
+            clearstatcache();
+        }
+
+        app(PaymentRefunds::class)->releaseFailed($second->fresh(), ['id' => 're_second', 'amount' => 1500]);
+
+        return 'done';
+    });
+    unlink($signal);
+
+    expect(array_unique($answers))->toBe(['done'])->and($order->fresh()->problem)->toBe('paid_twice');
+});
 
 it('lets one ticket in at one of eight doors', function () {
     $sale = $this->sale([], [['name' => 'Frei', 'price_cent' => 0]]);
