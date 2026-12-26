@@ -7,6 +7,9 @@ use Goldnead\Tickets\Mail\Notice;
 use Goldnead\Tickets\Models\Order;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\DB;
+use Throwable;
 
 /**
  * Every message about an order except the tickets themselves.
@@ -26,11 +29,30 @@ class SendNotice implements ShouldQueue
      * @param  string|null  $to  Null for the buyer.
      * @param  array<string, scalar>  $data
      */
-    public function __construct(public int $orderId, public string $kind, public ?string $to = null, public array $data = [])
+    public function __construct(public int $orderId, public string $kind, public ?string $to = null, public array $data = []) {}
+
+    /**
+     * Sends it once the news is true: a refund is booked inside a transaction,
+     * and nobody is told about one that is rolled back.
+     *
+     * Throws nothing. The money has moved by then, and a mail server that is
+     * down must not make that look like a refund that failed.
+     *
+     * @param  string|null  $to  Null for the buyer.
+     * @param  array<string, scalar>  $data
+     */
+    public static function tell(int $orderId, string $kind, ?string $to = null, array $data = []): void
     {
-        // A refund is booked inside a transaction. No mail about one that is
-        // rolled back.
-        $this->afterCommit();
+        DB::afterCommit(function () use ($orderId, $kind, $to, $data): void {
+            $notice = new self($orderId, $kind, $to, $data);
+
+            try {
+                Bus::dispatch($notice);
+            } catch (Throwable $e) {
+                report($e);
+                $notice->failed();
+            }
+        });
     }
 
     public function handle(BrandMailer $mailer): void

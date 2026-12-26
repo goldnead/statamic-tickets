@@ -2,16 +2,20 @@
 
 namespace Goldnead\Tickets;
 
+use Goldnead\StatamicPayments\Models\Payment;
 use Goldnead\Tickets\Enums\TicketStatus;
 use Goldnead\Tickets\Models\Order;
 use Goldnead\Tickets\Models\Sale;
 use Goldnead\Tickets\Models\Ticket;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Lets people in. Every ticket once.
  */
 class Door
 {
+    public function __construct(private Refunds $refunds) {}
+
     /** @return array<string, mixed> What the phone at the door shows. */
     public function scan(Sale $sale, string $scanned): array
     {
@@ -34,11 +38,19 @@ class Door
     /** @return array<string, mixed> */
     public function admit(Ticket $ticket): array
     {
-        // Two phones at two doors, one ticket: the database lets one of them win.
-        $admitted = Ticket::query()->whereKey($ticket->id)
-            ->where('status', TicketStatus::Valid->value)
-            ->whereNull('refund_requested_at')->whereNull('checked_in_at')
-            ->update(['checked_in_at' => Order::now()]) === 1;
+        $admitted = DB::transaction(function () use ($ticket): bool {
+            // A refund asked for a second ago on the payments screen counts. The
+            // payment is held until the ticket is used, so none can slip in.
+            if ($ticket->order->payment_id !== null) {
+                $this->refunds->follow($ticket->order->payment_id);
+            }
+
+            // Two phones at two doors, one ticket: the database lets one of them win.
+            return Ticket::query()->whereKey($ticket->id)
+                ->where('status', TicketStatus::Valid->value)
+                ->whereNull('refund_requested_at')->whereNull('checked_in_at')
+                ->update(['checked_in_at' => Order::now()]) === 1;
+        }, 3);
 
         $ticket->refresh();
 
@@ -54,7 +66,15 @@ class Door
     /** For the wrong tap in the list. */
     public function undo(Ticket $ticket): void
     {
-        $ticket->forceFill(['checked_in_at' => null])->save();
+        DB::transaction(function () use ($ticket): void {
+            $payment = Payment::query()->withoutGlobalScopes()->lockForUpdate()->find($ticket->order->payment_id);
+            $ticket->forceFill(['checked_in_at' => null])->save();
+
+            // A used ticket outlives its refund. This one is not used any more.
+            if ($payment !== null) {
+                $this->refunds->catchUp($payment);
+            }
+        }, 3);
     }
 
     /**

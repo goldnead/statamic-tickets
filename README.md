@@ -174,9 +174,13 @@ If the refund fails, the ticket is valid again, the order is marked and the sell
 nobody knows whether the money went (the connection broke in the middle), the ticket stays blocked
 and the order says "refund unclear". Within the hour the package asks the provider and sorts it out.
 
-A refund started on the payments screen is followed as well: it closes the door for the newest unused
-tickets of that kind within a minute. One made in the provider's own dashboard cancels the tickets
-when it returns the whole amount. Any smaller amount, such as 5 € for a bad seat, leaves them valid.
+A refund started on the payments screen is followed as well: it closes the door at once for the newest
+unused tickets of that kind. One made in the provider's own dashboard cancels the tickets when it
+returns the whole amount. Any smaller amount, such as 5 € for a bad seat, leaves them valid.
+
+A ticket somebody has come in on is never cancelled, and its seat is not sold again. If its money goes
+back all the same, by a refund on the payments screen or by the bank, the order says "money returned,
+ticket already used". If the check-in was a wrong tap, taking it back cancels the ticket.
 
 If a refund comes back after days (a closed account, for example), the tickets stay cancelled, because
 their seats may be sold. The order says "refund came back" and the seller gets an e-mail. Refund the
@@ -189,7 +193,8 @@ somebody picks **Mark as done**.
 
 If a payment arrives after its seats went back on sale, the buyer still gets seats if there are any.
 If there are none, the order is marked "overbooked, please refund", the buyer and the seller each
-get an e-mail, and you refund it with one click. Nobody gets a ticket without a seat.
+get an e-mail, and you refund it with one click. Nobody gets a ticket without a seat. If a part of the
+money went back in the provider's own dashboard, return the rest there as well.
 
 ## Permissions
 

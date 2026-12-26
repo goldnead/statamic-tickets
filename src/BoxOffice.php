@@ -47,7 +47,7 @@ class BoxOffice
      */
     private array $counter = [];
 
-    public function __construct(private Seats $seats) {}
+    public function __construct(private Seats $seats, private Refunds $refunds) {}
 
     /** @return array<string, mixed>|null */
     public function priceOf(string $handle): ?array
@@ -195,11 +195,18 @@ class BoxOffice
             throw new OrderRefused($checkout->refusal() ?? __('tickets::public.refused.checkout'));
         }
 
-        Order::query()->whereKey($order->id)->whereNull('payment_id')->update(['payment_id' => $result->payment->getKey()]);
+        Order::query()->whereKey($order->id)->whereNull('payment_id')->where('status', '!=', OrderStatus::Released->value)
+            ->update(['payment_id' => $result->payment->getKey()]);
+
+        // The same click twice, and the first one gave up while this one was
+        // with the provider. The seats are on sale again, so nobody pays for them.
+        if ($order->refresh()->status === OrderStatus::Released) {
+            throw OrderRefused::because('checkout');
+        }
 
         // The same click twice, and the other one has a payment already. Both go
         // there; nobody gets to see this one, and it runs out.
-        return $order->refresh()->payment()?->meta['checkout_url'] ?? $result->checkoutUrl;
+        return $order->payment()?->meta['checkout_url'] ?? $result->checkoutUrl;
     }
 
     /** No address to pay at, so nobody will. Unless the same click went through a second time. */
@@ -207,15 +214,16 @@ class BoxOffice
     {
         // The second click works on the order of the first, and that one may be
         // with the provider right now. If not, the reservation runs out.
-        if ($order->wasRecentlyCreated && $order->refresh()->payment_id === null) {
-            $this->release($order);
+        if ($order->wasRecentlyCreated) {
+            $this->release($order, unlessItHasPayment: true);
         }
     }
 
     /** A payment that will not come any more. */
     public function failed(Payment $payment): void
     {
-        $order = Order::query()->where('uuid', (string) ($payment->meta['ticket_order'] ?? ''))
+        $uuid = Order::uuidIn($payment);
+        $order = $uuid === null ? null : Order::query()->where('uuid', $uuid)
             // The buyer may still be paying with the other one.
             ->where(fn ($query) => $query->whereNull('payment_id')->orWhere('payment_id', $payment->getKey()))->first();
 
@@ -227,13 +235,15 @@ class BoxOffice
     /**
      * The money is there: the tickets become valid and go out by e-mail.
      *
-     * Runs for every notice of the same payment and acts on the first.
+     * Runs for every notice of the same payment and acts on the first. What was
+     * refunded or charged back before the tickets were ready is taken off right
+     * away, so it does not matter who was quicker.
      */
     public function confirm(Payment $payment): void
     {
-        $uuid = $payment->meta['ticket_order'] ?? null;
+        $uuid = Order::uuidIn($payment);
 
-        if (! is_string($uuid)) {
+        if ($uuid === null) {
             return;
         }
 
@@ -243,30 +253,35 @@ class BoxOffice
             ?? throw new RuntimeException("statamic-tickets: payment {$payment->getKey()} is for an order that does not exist: {$uuid}.");
 
         [$order, $isNew] = DB::transaction(function () use ($uuid, $saleId, $payment): array {
+            // The payment before the seats, like a refund that is being booked.
+            // One that was quicker is seen here; one that comes later waits, and
+            // finds valid tickets.
+            $payment = Payment::query()->withoutGlobalScopes()->lockForUpdate()->findOrFail($payment->getKey());
             $this->seats->hold($saleId);
             $order = Order::query()->where('uuid', $uuid)->lockForUpdate()->firstOrFail();
+            $isNew = in_array($order->status, [OrderStatus::Held, OrderStatus::Released], true);
 
-            if (in_array($order->status, [OrderStatus::Paid, OrderStatus::Overbooked, OrderStatus::Refunded], true)) {
-                return [$order, false];
+            if ($isNew) {
+                // Later than the reservation. Maybe there is still room.
+                $seated = $order->status === OrderStatus::Held || $this->takeAgain($order);
+
+                if ($seated) {
+                    $order->tickets()->whereIn('status', [TicketStatus::Held->value, TicketStatus::Released->value])
+                        ->update(['status' => TicketStatus::Valid->value]);
+                }
+
+                $order->forceFill([
+                    'status' => $seated ? OrderStatus::Paid : OrderStatus::Overbooked,
+                    'payment_id' => $payment->getKey(),
+                    'paid_at' => Order::now(),
+                    'open_key' => null,
+                    'expires_at' => null,
+                ])->save();
             }
 
-            // Later than the reservation. Maybe there is still room.
-            $seated = $order->status === OrderStatus::Held || $this->takeAgain($order);
+            $this->refunds->catchUp($payment);
 
-            if ($seated) {
-                $order->tickets()->whereIn('status', [TicketStatus::Held->value, TicketStatus::Released->value])
-                    ->update(['status' => TicketStatus::Valid->value]);
-            }
-
-            $order->forceFill([
-                'status' => $seated ? OrderStatus::Paid : OrderStatus::Overbooked,
-                'payment_id' => $payment->getKey(),
-                'paid_at' => Order::now(),
-                'open_key' => null,
-                'expires_at' => null,
-            ])->save();
-
-            return [$order, true];
+            return [$order->refresh(), $isNew];
         }, 3);
 
         if (! $isNew) {
@@ -284,33 +299,42 @@ class BoxOffice
             return;
         }
 
+        if ($order->status === OrderStatus::Overbooked) {
+            SendNotice::tell($order->id, 'overbooked');
+            SendNotice::tell($order->id, 'overbooked_seller', $order->sale->seller->email);
+        }
+
+        if ($order->status !== OrderStatus::Paid) {
+            return;
+        }
+
         // The sale is done. A mail server that is down must not undo it: the
         // tickets are on the order page, and the Control Panel shows that the
         // e-mail is missing.
         try {
-            if ($order->status === OrderStatus::Paid) {
-                SendTickets::dispatch($order->id);
-
-                // Paid while the concert was being called off. Everybody else
-                // with a ticket has been told already.
-                if ($order->sale->occurrence->isCancelled()) {
-                    SendNotice::dispatch($order->id, 'called_off');
-                }
-            } else {
-                SendNotice::dispatch($order->id, 'overbooked');
-                SendNotice::dispatch($order->id, 'overbooked_seller', $order->sale->seller->email);
-            }
+            SendTickets::dispatch($order->id);
         } catch (Throwable $e) {
             report($e);
         }
+
+        // Paid while the concert was being called off. Everybody else with a
+        // ticket has been told already.
+        if ($order->sale->occurrence->isCancelled()) {
+            SendNotice::tell($order->id, 'called_off');
+        }
     }
 
-    /** Puts the seats of an unpaid order back on sale. Once, however often it is called. */
-    public function release(Order $order): void
+    /**
+     * Puts the seats of an unpaid order back on sale. Once, however often it is called.
+     *
+     * @param  bool  $unlessItHasPayment  Leaves it alone when somebody can pay for it.
+     */
+    public function release(Order $order, bool $unlessItHasPayment = false): void
     {
-        DB::transaction(function () use ($order): void {
+        DB::transaction(function () use ($order, $unlessItHasPayment): void {
             $this->seats->hold($order->sale_id);
             $claimed = Order::query()->whereKey($order->id)->where('status', OrderStatus::Held->value)
+                ->when($unlessItHasPayment, fn ($query) => $query->whereNull('payment_id'))
                 ->update(['status' => OrderStatus::Released->value, 'open_key' => null, 'expires_at' => null]);
 
             if ($claimed === 0) {
@@ -360,6 +384,29 @@ class BoxOffice
         $this->release($order);
 
         return true;
+    }
+
+    /**
+     * Every minute: hands out what was paid for and never delivered.
+     *
+     * Payments notes the money and then tells us, once. A server that breaks
+     * off in between leaves a buyer who has paid and an order that knows
+     * nothing, released ones included.
+     */
+    public function deliver(): void
+    {
+        $paid = Payment::query()->withoutGlobalScopes()->where('status', Payment::STATUS_PAID)
+            ->whereNull('charged_back_at')->whereColumn('refunded_cent', '<', 'amount_cent')->select('id');
+
+        Order::query()->whereIn('status', [OrderStatus::Held->value, OrderStatus::Released->value])->whereIn('payment_id', $paid)
+            ->eachById(function (Order $order): void {
+                try {
+                    $this->confirm($order->payment() ?? throw new RuntimeException("statamic-tickets: the payment of order {$order->uuid} is gone."));
+                } catch (Throwable $e) {
+                    // One order that fails must not keep the others waiting.
+                    report($e);
+                }
+            });
     }
 
     /** Every minute: end the reservations whose time is up. Returns how many seats' orders ended. */

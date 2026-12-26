@@ -6,6 +6,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Tag names, tag parameters, config keys,
 permissions and published views are part of the public API from the first release.
 
+## [0.2.1] - 2026-12-26
+
+### Changed
+
+- A ticket somebody has come in on stays valid when its money goes back, and its seat is not sold
+  again. The order is marked "money returned, ticket already used". Taking the check-in back cancels
+  the ticket.
+
+### Fixed
+
+- PostgreSQL: every failed payment on the site that was not for tickets ended in a database error.
+- When the server broke off right after a payment for an order whose reservation had ended, the buyer
+  got neither tickets nor money back, and nobody was told. The next run of `tickets:release` hands the
+  tickets out or marks the order as overbooked. Other orders get their tickets a minute after such a
+  crash and no longer only when the reservation time is over.
+- Tickets that were refunded or charged back before they had been handed out could end up valid.
+- Two people who refunded the same order at the same moment, one on the ticket screen and one on the
+  payments screen, could send the money for one ticket twice.
+- A refund started on the payments screen closed the door for its ticket only within a minute.
+- An overbooked order could not be refunded any more after a part of it had been.
+- When the e-mail about a refund could not be sent, the refund was shown as failed.
+- After a double click whose first request failed, the second one could lead to a payment page for
+  seats that were on sale again.
+
 ## [0.2.0] - 2026-12-23
 
 Run `php artisan migrate` after the update.

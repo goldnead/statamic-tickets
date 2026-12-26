@@ -24,10 +24,6 @@ class FollowPayments
     public function handlePaid(PaymentPaid $event): void
     {
         $this->office->confirm($event->payment);
-
-        // Delivered late, on a second try. A refund booked in the meantime found
-        // no valid ticket to cancel.
-        $this->refunds->refunded($event->payment->fresh() ?? $event->payment);
     }
 
     public function handleFailed(PaymentFailed $event): void

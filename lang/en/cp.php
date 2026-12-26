@@ -152,6 +152,7 @@ return [
         'refund_failed' => 'Refund failed',
         'refund_came_back' => 'Refund came back',
         'paid_twice' => 'paid twice',
+        'used_and_refunded' => 'Money returned, ticket already used',
         'not_told' => 'Message not sent',
     ],
     'all_cancelled' => 'cancelled',

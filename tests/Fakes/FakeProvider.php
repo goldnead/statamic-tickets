@@ -2,6 +2,7 @@
 
 namespace Goldnead\Tickets\Tests\Fakes;
 
+use Closure;
 use Goldnead\StatamicPayments\Contracts\ClosesCheckout;
 use Goldnead\StatamicPayments\Contracts\PaymentGateway;
 use Goldnead\StatamicPayments\Contracts\RefundGateway;
@@ -33,6 +34,9 @@ class FakeProvider implements ClosesCheckout, PaymentGateway, RefundGateway, Ref
     /** Mollie's usual answer: accepted, and paid out on the next working day. */
     public bool $refundsLater = false;
 
+    /** Happens once, while a payment is being created. */
+    public ?Closure $meanwhile = null;
+
     public function provider(): string
     {
         return 'mollie';
@@ -43,6 +47,9 @@ class FakeProvider implements ClosesCheckout, PaymentGateway, RefundGateway, Ref
         if ($this->isDown) {
             throw new RuntimeException('The provider is down.');
         }
+
+        [$meanwhile, $this->meanwhile] = [$this->meanwhile, null];
+        $meanwhile?->__invoke();
 
         $id = 'tr_'.bin2hex(random_bytes(6));
         $this->payments[$id] = ['status' => Payment::STATUS_OPEN, 'payload' => $payload];

@@ -17,6 +17,7 @@ class ReleaseSeats extends Command
 
     public function handle(BoxOffice $office, Refunds $refunds): int
     {
+        $office->deliver();
         $this->components->info("Reservations ended: {$office->sweep()}");
         $refunds->follow();
         $this->components->info("Refunds that failed: {$refunds->reopen()}");

@@ -38,7 +38,7 @@ use Illuminate\Support\Str;
 class Order extends Model
 {
     /** What can be wrong with an order, from bad to worse. */
-    private const PROBLEMS = ['not_told', 'refund_failed', 'refund_came_back', 'paid_twice'];
+    private const PROBLEMS = ['not_told', 'used_and_refunded', 'refund_failed', 'refund_came_back', 'paid_twice'];
 
     protected $table = 'ticket_orders';
 
@@ -79,6 +79,18 @@ class Order extends Model
     public function payment(): ?Payment
     {
         return $this->payment_id === null ? null : Payment::query()->withoutGlobalScopes()->find($this->payment_id);
+    }
+
+    /**
+     * Which order a payment is for. Null when it is for something else.
+     *
+     * Checked, because Postgres throws when it is asked for a uuid that is none.
+     */
+    public static function uuidIn(Payment $payment): ?string
+    {
+        $uuid = $payment->meta['ticket_order'] ?? null;
+
+        return Str::isUuid($uuid) ? $uuid : null;
     }
 
     /**

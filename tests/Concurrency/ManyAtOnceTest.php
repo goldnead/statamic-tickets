@@ -1,16 +1,21 @@
 <?php
 
 use Goldnead\StatamicPayments\Models\Payment;
+use Goldnead\StatamicPayments\Support\Chargebacks;
+use Goldnead\StatamicPayments\Support\Refunds as PaymentRefunds;
 use Goldnead\Tickets\BoxOffice;
 use Goldnead\Tickets\Door;
 use Goldnead\Tickets\Enums\OrderStatus;
 use Goldnead\Tickets\Enums\TicketStatus;
 use Goldnead\Tickets\Exceptions\OrderRefused;
+use Goldnead\Tickets\Exceptions\RefundFailed;
 use Goldnead\Tickets\Models\Order;
 use Goldnead\Tickets\Models\Sale;
 use Goldnead\Tickets\Models\Ticket;
 use Goldnead\Tickets\Refunds;
 use Goldnead\Tickets\Support\Quote;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /** The counters say what the tickets say, and nobody is over the limit. */
 function expectSeatsToAddUp(Sale $sale): void
@@ -158,6 +163,63 @@ it('either sells or releases when both happen at once', function () {
     expect(array_unique($answers))->toBe(['done'])->and($order->fresh()->status)->toBe(OrderStatus::Paid);
     expectSeatsToAddUp($sale);
 })->repeat(3);
+
+it('ends the same whatever comes first, the money or its way back', function (bool $bankTakesIt) {
+    $sale = $this->sale([], [['name' => 'Normalpreis', 'price_cent' => 1500], ['name' => 'Kind', 'price_cent' => 0]]);
+    $this->order($sale, [2, 1]);
+    $order = $this->lastOrder();
+    $child = $order->tickets[2]->id;
+    $order->payment()->update(['status' => Payment::STATUS_PAID, 'paid_at' => now(), 'fulfilled_at' => now()]);
+    $payment = $order->payment();
+    $line = [['payment_item_id' => $payment->items->firstWhere('amount_cent', 1500)->id, 'quantity' => 1, 'amount_cent' => 1500]];
+
+    $answers = $this->atOnce(12, function (int $i) use ($order, $payment, $line, $child, $bankTakesIt) {
+        try {
+            match (true) {
+                $i % 4 === 0 => app(BoxOffice::class)->confirm($payment),
+                $i % 4 === 1 => app(PaymentRefunds::class)->record($payment, 1500, 're_one', $line),
+                $i % 4 === 2 && $bankTakesIt => app(Chargebacks::class)->record($payment, 'chb_1', 1500),
+                default => app(Refunds::class)->cancel($order->fresh(), [$child]),
+            };
+        } catch (RefundFailed) {
+            // Somebody else is refunding this order right now.
+        }
+
+        return 'done';
+    });
+
+    expect(array_unique($answers))->toBe(['done'])
+        ->and($order->fresh()->status)->toBe(OrderStatus::Paid)
+        ->and($order->validTickets()->where('price_cent', '>', 0)->count())->toBe($bankTakesIt ? 0 : 1);
+    expectSeatsToAddUp($sale);
+})->with(['refund' => false, 'refund and chargeback' => true])->repeat(5);
+
+it('gives nobody both entry and money', function () {
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [1]);
+    $this->provider->refundsLater = true;
+    $code = $order->tickets[0]->code;
+
+    $answers = $this->atOnce(6, function (int $i) use ($sale, $order, $code) {
+        if ($i > 0) {
+            return app(Door::class)->scan($sale, $code)['result'];
+        }
+
+        // What payments does when somebody presses "refund" on its screen.
+        return DB::transaction(function () use ($order): string {
+            $payment = Payment::query()->lockForUpdate()->findOrFail($order->payment_id);
+            DB::table('payment_refund_requests')->insert([
+                'payment_id' => $payment->id, 'token' => (string) Str::uuid(), 'amount_cent' => 1500, 'created_at' => now(),
+                'lines' => json_encode([['payment_item_id' => $payment->items[0]->id, 'quantity' => 1, 'amount_cent' => 1500]]),
+            ]);
+
+            return $order->tickets()->whereNotNull('checked_in_at')->exists() ? 'refund after entry' : 'refund';
+        });
+    });
+
+    // Somebody who came in before the refund was asked for is inside. Nobody comes in after it.
+    expect($answers[0])->toBe(in_array('ok', $answers, true) ? 'refund after entry' : 'refund');
+})->repeat(5);
 
 it('lets one ticket in at one of eight doors', function () {
     $sale = $this->sale([], [['name' => 'Frei', 'price_cent' => 0]]);
