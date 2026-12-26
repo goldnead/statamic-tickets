@@ -431,11 +431,12 @@ class Refunds
      * Somebody has dealt with the problem by hand.
      *
      * @param  string|null  $seen  {@see Order::state()} when they looked.
-     * @return bool False when something has happened since. They have to look again.
+     * @return bool False when something has happened since, or a refund is under way that decides what is owed. They have to look again.
      */
     public function done(Order $order, ?string $seen): bool
     {
         return DB::transaction(function () use ($order, $seen): bool {
+            $payment = $this->hold($order->payment_id);
             $order = Order::query()->whereKey($order->id)->lockForUpdate()->firstOrFail();
             $problem = $order->problem;
 
@@ -444,10 +445,21 @@ class Refunds
             }
 
             if ($problem === self::CAME_BACK || $problem === self::REST) {
+                if ($payment === null || $this->isAsked($payment)) {
+                    return false;
+                }
+
+                // Nobody has a ticket of an overbooked order. When all that is
+                // left of its money came back, there is nothing more to send.
+                if ($order->status === OrderStatus::Overbooked && $this->left($payment) <= (int) DB::table('payment_refunds')
+                    ->where('payment_id', $payment->getKey())->whereNotNull('reversed_at')->sum('amount_cent')) {
+                    $this->isRepaid($order);
+                }
+
                 // Paid some other way. Not "refunded": the next refund of the
                 // payment is for another ticket and must not find this one.
-                $order->tickets()->where('status', TicketStatus::Cancelled->value)
-                    ->where('cancel_reason', $problem === self::REST ? self::BANK : self::CAME_BACK)->update(['cancel_reason' => 'cancelled']);
+                Order::query()->whereKey($order->id)->increment('settled_cent', max(0, $this->owed($order, $payment)));
+                $order->tickets()->where('cancel_reason', self::CAME_BACK)->update(['cancel_reason' => 'cancelled']);
             }
 
             $order->settle($problem);
@@ -588,8 +600,7 @@ class Refunds
      * person has to.
      *
      * Worked out from the money and the tickets as they are now, every time one
-     * of the two changes. What was used is paid for, and so is what somebody
-     * has settled by hand.
+     * of the two changes.
      */
     private function balance(Order $order, Payment $payment): void
     {
@@ -602,18 +613,22 @@ class Refunds
         $order->tickets()->where('cancel_reason', self::CAME_BACK)->update(['cancel_reason' => self::BANK]);
         $order->settle('refund_failed', self::CAME_BACK);
 
-        $tickets = $order->tickets()->get();
-        $isOpen = $tickets->contains(fn (Ticket $ticket) => $ticket->price_cent > 0
-            && $ticket->status === TicketStatus::Cancelled && $ticket->cancel_reason === self::BANK);
-        $paidFor = $tickets->filter(fn (Ticket $ticket) => $ticket->status === TicketStatus::Valid
-            ? $ticket->cancel_reason !== 'refunded'
-            : $ticket->cancel_reason === 'cancelled')->sum('price_cent');
-        // What is on its way back must not be sent again by hand.
-        $onItsWay = (int) DB::table('payment_refund_requests')->where('payment_id', $payment->getKey())->sum('amount_cent');
-
-        $isOpen && $this->taken($payment) > 0 && $this->left($payment) - $onItsWay > $paidFor
+        // While a refund is under way nobody knows the rest, and what is on its
+        // way must not be sent again by hand. recover() looks again.
+        ! $this->isAsked($payment) && $this->taken($payment) > 0 && $this->owed($order, $payment) > 0
             ? $order->flag(self::REST)
             : $order->settle(self::REST);
+    }
+
+    /**
+     * What the seller still has and nobody has a ticket for. What was used is
+     * paid for, and what was paid back by hand is not owed any more.
+     */
+    private function owed(Order $order, Payment $payment): int
+    {
+        $paidFor = $order->validTickets()->get()->where('cancel_reason', '!=', 'refunded')->sum('price_cent');
+
+        return $this->left($payment) - $order->settled_cent - $paidFor;
     }
 
     /**

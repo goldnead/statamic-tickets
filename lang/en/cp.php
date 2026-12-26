@@ -191,7 +191,7 @@ return [
         'refunding' => 'One ticket blocked, the refund is under way.|:count tickets blocked, the refund is under way.',
         'settle' => 'Mark as done',
         'settle_confirm' => 'The red mark ":problem" goes away. Nothing else changes, and no money is sent.',
-        'settle_changed' => 'Something has changed in the meantime, please look again: :orders',
+        'settle_changed' => 'Not marked: something has changed in the meantime, or a refund is still under way. Please look again: :orders',
         'settled' => 'Done.',
         'resend' => 'Send tickets again',
         'resend_button' => 'Send',

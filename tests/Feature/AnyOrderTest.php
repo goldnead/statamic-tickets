@@ -36,8 +36,11 @@ final class Story
     /** @var list<string> */
     public array $steps = [];
 
-    /** @var list<string> Problems somebody has ticked off by hand. From then on only they know what is owed. */
+    /** @var list<string> Problems somebody has ticked off by hand. */
     public array $done = [];
+
+    /** What they have paid back past the provider. */
+    public int $byHand = 0;
 
     /** Who has come in with the last step. */
     public ?Ticket $entered = null;
@@ -92,7 +95,7 @@ final class Story
             $this->comeBack(...), $this->scan(...), $this->scan(...), $this->undo(...), $this->wait(...), $this->payTwice(...),
         ]), 0, $this->dice->getInt(3, 8));
 
-        return $this->steps[] = $this->chance(4) ? $this->done() : $this->pick($this->kinds)();
+        return $this->steps[] = $this->chance(12) ? $this->done() : $this->pick($this->kinds)();
     }
 
     private function cancel(): string
@@ -321,10 +324,26 @@ final class Story
             return 'done: no problem';
         }
 
-        app(Refunds::class)->done($order, $order->state());
+        $owed = max(0, $this->owed());
+
+        if (! app(Refunds::class)->done($order, $order->state())) {
+            return "done: {$problem}, not yet";
+        }
+
         $this->done[] = $problem;
 
-        return "done: {$problem}";
+        if (in_array($problem, ['rest_owed', 'refund_came_back'], true)) {
+            $this->byHand += $owed;
+        }
+
+        return "done: {$problem}, {$owed} by hand";
+    }
+
+    /** What the seller has and nobody has a ticket for. What was used is paid for, unless it was refunded. */
+    public function owed(): int
+    {
+        return $this->left() - $this->byHand - (int) $this->order->tickets()->where('status', TicketStatus::Valid->value)
+            ->where(fn ($query) => $query->whereNull('cancel_reason')->orWhere('cancel_reason', 'chargeback'))->sum('price_cent');
     }
 
     private function wait(): string
@@ -410,16 +429,20 @@ function expectMoneyToBeRight(Story $story, string $which): void
     }
 
     if ($order->status !== OrderStatus::Paid) {
+        // Paid by hand, and the seller still has the money the provider sent back.
+        if ($order->status === OrderStatus::Refunded && in_array('refund_came_back', $story->done, true)) {
+            return;
+        }
+
         test()->assertSame($left > 0 ? OrderStatus::Overbooked : OrderStatus::Refunded, $order->status, $say('Overbooked or not'));
 
         return;
     }
 
-    // The seller has money nobody has a ticket for. What was used is paid for.
-    $isTooMuch = $left > $good + (int) $valid->where('cancel_reason', 'chargeback')->sum('price_cent');
+    $isTooMuch = $story->owed() > 0;
 
     if ($isTooMuch) {
-        test()->assertTrue($isMoney($problems) || $isMoney($story->done), $say('Money is owed and nobody says so'));
+        test()->assertTrue($isMoney($problems), $say("{$story->owed()} is owed and nobody says so"));
     } else {
         test()->assertNotContains('rest_owed', $problems, $say('Nothing is owed any more'));
     }
@@ -445,7 +468,7 @@ function expectMoneyToBeRight(Story $story, string $which): void
     }
 
     // Every refund that names tickets has them, and each ticket went once.
-    if (! $story->isChargedBack() && ! in_array('refund_came_back', $story->done, true)) {
+    if (! $story->isChargedBack()) {
         foreach (DB::table('payment_refunds')->where('payment_id', $payment->id)->whereNull('reversed_at')->whereNotNull('lines')->get() as $booking) {
             $quantity = array_sum(array_column(json_decode($booking->lines, true), 'quantity'));
             test()->assertSame($quantity, $tickets->where('refund_id', $booking->id)->where('price_cent', '>', 0)->count(), $say("Refund {$booking->reference} and its tickets"));

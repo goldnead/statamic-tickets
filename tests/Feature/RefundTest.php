@@ -6,6 +6,7 @@ use Goldnead\StatamicPayments\Models\Payment;
 use Goldnead\StatamicPayments\Support\Chargebacks;
 use Goldnead\StatamicPayments\Support\RefundRequests;
 use Goldnead\StatamicPayments\Support\Refunds as PaymentRefunds;
+use Goldnead\Tickets\Actions\CancelTickets;
 use Goldnead\Tickets\Door;
 use Goldnead\Tickets\Enums\OrderStatus;
 use Goldnead\Tickets\Enums\TicketStatus;
@@ -275,6 +276,52 @@ it('counts right after somebody has paid a refund that came back by hand', funct
     $payment = $order->payment();
     $requests->confirm($payment, $requests->preview($payment, [['payment_item_id' => $payment->items[0]->id, 'quantity' => 1]])['token']);
     expect($order->validTickets()->pluck('id')->all())->toBe([$next->id])->and($sale->fresh()->taken)->toBe(1);
+});
+
+it('waits with "done" until the refund that pays the debt is through', function () {
+    $order = $this->paidOrder($this->sale(), [2]);
+    [$back, $other] = $order->tickets->all();
+    app(Refunds::class)->cancel($order, [$back->id]);
+    $this->provider->settleRefund(failed: true);
+    app(PaymentRefunds::class)->releaseFailed($order->payment(), $this->provider->refunds[0]);
+
+    // The seller sends it once more, and thinks that this is it.
+    $this->provider->refundsLater = true;
+    refundOneOnThePaymentsScreen($order);
+    expect(app(Refunds::class)->done($order, $order->fresh()->state()))->toBeFalse();
+
+    app(PaymentRefunds::class)->fromProvider($order->payment(), $this->provider->refunds[1]);
+
+    // Paid with it was the first ticket, and nobody lost another one.
+    expect($order->validTickets()->pluck('id')->all())->toBe([$other->id])->and($order->fresh()->problem)->toBeNull();
+});
+
+it('is done with an overbooked order whose refund came back and was paid by hand', function () {
+    $order = $this->paidOrder($this->sale(), [2]);
+    $order->tickets()->update(['status' => TicketStatus::Released]);
+    $order->forceFill(['status' => OrderStatus::Overbooked])->save();
+    app(Refunds::class)->cancel($order->fresh());
+    app(PaymentRefunds::class)->releaseFailed($order->payment(), $this->provider->refunds[0]);
+    expect($order->fresh()->status)->toBe(OrderStatus::Overbooked)->and($order->fresh()->problem)->toBe('refund_came_back');
+
+    app(Refunds::class)->done($order, $order->fresh()->state());
+
+    // Nobody is offered to send the money again.
+    expect($order->fresh()->status)->toBe(OrderStatus::Refunded)
+        ->and(app(CancelTickets::class)->visibleTo($order->fresh()))->toBeFalse();
+});
+
+it('still owes the rest of an overbooked order when only a part came back', function () {
+    $order = $this->paidOrder($this->sale(), [2]);
+    $order->tickets()->update(['status' => TicketStatus::Released]);
+    $order->forceFill(['status' => OrderStatus::Overbooked])->save();
+    refundOneOnThePaymentsScreen($order);
+    app(PaymentRefunds::class)->releaseFailed($order->payment(), $this->provider->refunds[0]);
+
+    app(Refunds::class)->done($order, $order->fresh()->state());
+
+    // 15 € were paid by hand. The other 15 € have never been sent.
+    expect($order->fresh()->status)->toBe(OrderStatus::Overbooked);
 });
 
 it('remembers a goodwill refund that came back until somebody has dealt with it', function () {

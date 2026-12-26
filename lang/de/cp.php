@@ -191,7 +191,7 @@ return [
         'refunding' => 'Eine Karte gesperrt, die Erstattung läuft.|:count Karten gesperrt, die Erstattung läuft.',
         'settle' => 'Als erledigt markieren',
         'settle_confirm' => 'Der rote Hinweis „:problem“ verschwindet. Sonst ändert sich nichts, es wird auch kein Geld verschickt.',
-        'settle_changed' => 'Inzwischen hat sich etwas geändert, bitte noch einmal ansehen: :orders',
+        'settle_changed' => 'Nicht erledigt: Inzwischen hat sich etwas geändert, oder es läuft noch eine Erstattung. Bitte noch einmal ansehen: :orders',
         'settled' => 'Erledigt.',
         'resend' => 'Karten noch einmal schicken',
         'resend_button' => 'Schicken',

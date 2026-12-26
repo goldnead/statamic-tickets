@@ -30,6 +30,7 @@ use Illuminate\Support\Str;
  * @property string|null $email
  * @property string|null $locale
  * @property int $total_cent
+ * @property int $settled_cent
  * @property string $currency
  * @property Carbon|null $expires_at
  * @property Carbon|null $paid_at
@@ -48,6 +49,7 @@ class Order extends Model
     protected $casts = [
         'status' => OrderStatus::class,
         'total_cent' => 'integer',
+        'settled_cent' => 'integer',
         'expires_at' => 'datetime',
         'paid_at' => 'datetime',
         'mailed_at' => 'datetime',

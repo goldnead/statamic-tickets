@@ -17,7 +17,7 @@ Run `php artisan migrate` after the update.
 - An order can have more than one problem. The worst one is shown, and the next one comes up when it is
   done.
 - **Mark as done** names the problem it is about. If anything has happened to the order in the meantime,
-  nothing is marked, and you are asked to look again.
+  or a refund is still under way, nothing is marked, and you are asked to look again.
 - A ticket somebody has come in on stays valid when its money goes back, and its seat is not sold
   again. The order is marked "money returned, ticket already used". Taking the check-in back cancels
   the ticket.
@@ -38,8 +38,10 @@ Run `php artisan migrate` after the update.
   something else on the site failed over the chargeback, the tickets still opened the door. The door
   looks at the payment itself now, and `tickets:release` catches up on what was missed.
 - When the bank took back only a part of the money, the tickets were gone and nobody was told about the
-  rest. The order is marked "bank took back a part, please refund the rest". While a refund is still
-  under way, its money does not count as the rest.
+  rest. The order is marked "bank took back a part, please refund the rest", once no refund is
+  under way any more.
+- An overbooked order whose refund came back stayed overbooked after somebody had paid by hand, and the
+  money could be sent once more.
 - A refund whose answer was lost could cancel another ticket than the chosen one after a second try. The
   provider is asked about the first refund now before a second one is possible.
 - The guest list as CSV called a ticket valid while its refund was under way. It says so now.

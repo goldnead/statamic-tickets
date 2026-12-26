@@ -4,7 +4,6 @@ use Goldnead\StatamicPayments\Events\PaymentFailed;
 use Goldnead\StatamicPayments\Events\PaymentPaid;
 use Goldnead\StatamicPayments\Models\Payment;
 use Goldnead\StatamicPayments\Support\Chargebacks;
-use Goldnead\StatamicPayments\Support\RefundRequests;
 use Goldnead\StatamicPayments\Support\Refunds as PaymentRefunds;
 use Goldnead\Tickets\BoxOffice;
 use Goldnead\Tickets\Door;
@@ -26,15 +25,6 @@ use Illuminate\Support\Facades\Mail;
 | Two things at the same moment, or a server that breaks off halfway. What can
 | be played through in one process is here; the rest is in tests/Concurrency.
 */
-
-/** One ticket back, from the payments screen and not from the ticket screen. */
-function refundOneOnThePaymentsScreen(Order $order, int $cent = 1500): void
-{
-    $requests = app(RefundRequests::class);
-    $payment = $order->payment();
-    $item = $payment->items->firstWhere('amount_cent', $cent);
-    $requests->confirm($payment, $requests->preview($payment, [['payment_item_id' => $item->id, 'quantity' => 1]])['token']);
-}
 
 /** Does it right after the next thing that is written to the database. */
 function rightAfterTheNextCommit(Closure $do): void
@@ -183,12 +173,12 @@ it('sends no money after the bank has taken it', function () {
         ->and($this->provider->refunds)->toBe([]);
 });
 
-it('asks nobody to pay what is on its way back already', function (bool $arrives) {
-    $order = $this->paidOrder($this->sale(), [2]);
+it('says what is owed once it is known, and not while a refund is under way', function (int $tickets, bool $arrives, ?string $problem) {
+    $order = $this->paidOrder($this->sale(), [$tickets]);
     $this->provider->refundsLater = true;
     app(Refunds::class)->cancel($order, [$order->tickets[0]->id]);
 
-    // One ticket is being refunded, and the bank takes the money for the other one.
+    // One ticket is being refunded, and the bank takes the money for another one.
     app(Chargebacks::class)->record($order->payment(), 'chb_1', 1500);
     $this->artisan('tickets:release')->assertSuccessful();
     expect($order->fresh()->problem)->toBeNull();
@@ -199,8 +189,13 @@ it('asks nobody to pay what is on its way back already', function (bool $arrives
     $this->artisan('tickets:refunds')->assertSuccessful();
     $this->artisan('tickets:release')->assertSuccessful();
 
-    expect($order->fresh()->problem)->toBe($arrives ? null : 'rest_owed');
-})->with(['it arrives' => true, 'it comes to nothing' => false]);
+    expect($order->fresh()->problem)->toBe($problem);
+})->with([
+    'it arrives, and that was all' => [2, true, null],
+    'it comes to nothing' => [2, false, 'rest_owed'],
+    'it arrives, and there is more' => [3, true, 'rest_owed'],
+    'it comes to nothing, and there is more' => [3, false, 'rest_owed'],
+]);
 
 it('closes the door for the ticket that is being refunded, not for the one that was refused', function () {
     $sale = $this->sale();
@@ -542,6 +537,23 @@ it('owes nothing any more when the bank takes the rest and the server breaks off
     $this->artisan('tickets:release')->assertSuccessful();
 
     expect($order->fresh()->problem)->toBeNull();
+});
+
+it('knows how much was paid by hand when an earlier refund comes back', function () {
+    $order = $this->paidOrder($this->sale(), [3]);
+    app(Refunds::class)->cancel($order, [$order->tickets[0]->id]);
+
+    // The bank takes one ticket, and the seller pays the last one by hand.
+    app(Chargebacks::class)->record($order->payment(), 'chb_1', 1500);
+    expect($order->fresh()->problem)->toBe('rest_owed')
+        ->and(app(Refunds::class)->done($order, $order->fresh()->state()))->toBeTrue()
+        ->and($order->fresh()->problem)->toBeNull();
+    $this->artisan('tickets:release')->assertSuccessful();
+    expect($order->fresh()->problem)->toBeNull();
+
+    // The first ticket is owed again. Nobody has paid that one.
+    app(PaymentRefunds::class)->releaseFailed($order->payment(), $this->provider->refunds[0]);
+    expect($order->fresh()->problem)->toBe('rest_owed');
 });
 
 it('forgets no problem because of a worse one', function () {

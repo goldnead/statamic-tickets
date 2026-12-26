@@ -17,6 +17,8 @@ return new class extends Migration
         Schema::table('ticket_orders', function (Blueprint $table): void {
             // Several things can be wrong at once.
             $table->string('problem', 191)->nullable()->change();
+            // What the seller has paid back by hand, past the provider.
+            $table->unsignedInteger('settled_cent')->default(0);
         });
     }
 
@@ -26,5 +28,6 @@ return new class extends Migration
             $table->dropIndex(['refund_id']);
             $table->dropColumn('refund_id');
         });
+        Schema::table('ticket_orders', fn (Blueprint $table) => $table->dropColumn('settled_cent'));
     }
 };
