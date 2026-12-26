@@ -152,6 +152,7 @@ return [
         'refund_failed' => 'Refund failed',
         'refund_came_back' => 'Refund came back',
         'paid_twice' => 'paid twice',
+        'rest_owed' => 'Bank took back a part, please refund the rest',
         'used_and_refunded' => 'Money returned, ticket already used',
         'not_told' => 'Message not sent',
     ],

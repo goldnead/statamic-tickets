@@ -44,6 +44,12 @@ class Refunds
     /** Why a ticket is cancelled whose money is here again, and the mark on its order. */
     private const CAME_BACK = 'refund_came_back';
 
+    /** The money is gone and the guest is inside. */
+    private const USED = 'used_and_refunded';
+
+    /** The bank took back a part, the tickets are gone, and the seller still has the rest. */
+    private const REST = 'rest_owed';
+
     public function __construct(private Seats $seats) {}
 
     /**
@@ -98,10 +104,12 @@ class Refunds
             return $tickets->count();
         }
 
+        $token = null;
+
         try {
             // The tickets are cancelled by refunded(), which payments calls when
             // the money is booked: before this returns, or in a day or two.
-            $this->giveMoneyBack($order, $payment, $paid);
+            $this->giveMoneyBack($order, $payment, $paid, $token);
         } catch (Throwable $e) {
             // The money is booked and the tickets are gone. Whatever failed came
             // after that, or somebody else refunded them in the same moment.
@@ -112,25 +120,58 @@ class Refunds
                 return $concerned->count();
             }
 
-            $unclear = $this->isAsked($payment);
+            // With a request at the provider the money may have moved, and the
+            // tickets stay closed until it answers or somebody asks again.
+            $unclear = $token !== null && DB::table('payment_refund_requests')->where('token', $token)->exists();
+            // Without one it has not. If payments refused because of another
+            // refund, that one is still open and nobody has to look.
+            $isOther = ! $unclear && $this->takeMarksOff($tickets, $payment);
 
             Log::error('statamic-tickets: a refund did not go through.', [
                 'order' => $order->uuid, 'payment' => $order->payment_id, 'unclear' => $unclear, 'exception' => $e->getMessage(),
             ]);
 
-            // Without a request at the provider no money has moved, and the
-            // tickets are good again. With one it may have, and they stay
-            // closed until the provider answers or somebody asks again.
-            if (! $unclear) {
-                Ticket::query()->whereKey($tickets->modelKeys())->update(['refund_requested_at' => null]);
+            if (! $unclear && ! $isOther) {
                 $order->flag('refund_failed');
             }
 
-            throw $e instanceof RefundFailed ? $e
-                : new RefundFailed(__($unclear ? 'tickets::cp.refund.unclear' : 'tickets::cp.refund.refused'), previous: $e);
+            throw match (true) {
+                $unclear => new RefundFailed(__('tickets::cp.refund.unclear'), previous: $e),
+                $isOther => new RefundFailed(__('tickets::cp.refund.under_way'), previous: $e),
+                $e instanceof RefundFailed => $e,
+                default => new RefundFailed(__('tickets::cp.refund.refused'), previous: $e),
+            };
         }
 
         return $concerned->count();
+    }
+
+    /**
+     * These tickets were chosen for a refund that never got to the provider.
+     *
+     * @param  Collection<int, Ticket>  $tickets  As they were before they were marked.
+     * @return bool Whether another refund of the same payment is open. Marks from before belong to that one and stay.
+     */
+    private function takeMarksOff(Collection $tickets, ?Payment $payment): bool
+    {
+        return DB::transaction(function () use ($tickets, $payment): bool {
+            if ($payment !== null) {
+                Payment::query()->withoutGlobalScopes()->whereKey($payment->getKey())->lockForUpdate()->value('id');
+            }
+
+            $isOther = $this->isAsked($payment);
+
+            foreach ($tickets as $ticket) {
+                Ticket::query()->whereKey($ticket->id)->where('status', TicketStatus::Valid->value)
+                    ->update(['refund_requested_at' => $isOther ? $ticket->refund_requested_at : null]);
+            }
+
+            if ($isOther && $payment !== null) {
+                $this->follow($payment->id);
+            }
+
+            return $isOther;
+        }, 3);
     }
 
     /** Whether a refund of this order has been asked for and not been answered yet. */
@@ -148,8 +189,11 @@ class Refunds
         return $payment !== null && DB::table('payment_refund_requests')->where('payment_id', $payment->getKey())->exists();
     }
 
-    /** @param array<int, int> $quantities type id => number */
-    private function giveMoneyBack(Order $order, ?Payment $payment, array $quantities): void
+    /**
+     * @param  array<int, int>  $quantities  type id => number
+     * @param  string|null  $token  Set to what payments knows this refund by, before it is asked for.
+     */
+    private function giveMoneyBack(Order $order, ?Payment $payment, array $quantities, ?string &$token): void
     {
         $requests = app(RefundRequests::class);
 
@@ -172,14 +216,15 @@ class Refunds
 
         // Payments checks that the reader's brand owns the payment, and a
         // queued job reads for nobody.
-        app('brand-context')->runFor($order->sale->brand_id, function () use ($requests, $payment, $selection): void {
-            $requests->confirm($payment, $requests->preview($payment, $selection)['token']);
+        app('brand-context')->runFor($order->sale->brand_id, function () use ($requests, $payment, $selection, &$token): void {
+            $token = $requests->preview($payment, $selection)['token'];
+            $requests->confirm($payment, $token);
         });
     }
 
     /**
      * What has become of the money by now, for tickets that have just become
-     * good, or good again. The caller holds the payment.
+     * good. The caller holds the payment.
      */
     public function catchUp(Payment $payment): void
     {
@@ -188,6 +233,75 @@ class Refunds
         if ($payment->charged_back_at !== null) {
             $this->chargedBack($payment);
         }
+    }
+
+    /**
+     * Closes the door for every ticket of this payment whose money is gone or
+     * on its way back, as of now.
+     *
+     * Payments notes a refund or a chargeback first and tells us afterwards, so
+     * there is a moment in between, and a server can break off in it. Inside a
+     * transaction the payment is held until its end: nothing slips in before
+     * the ticket is used.
+     */
+    public function closeDoor(int $paymentId): void
+    {
+        DB::transaction(function () use ($paymentId): void {
+            $payment = Payment::query()->withoutGlobalScopes()->lockForUpdate()->find($paymentId);
+
+            if ($payment === null) {
+                return;
+            }
+
+            if ($payment->charged_back_at !== null || ($payment->refunded_cent > 0 && $payment->refunded_cent >= $payment->amount_cent)) {
+                $this->catchUp($payment);
+            }
+
+            $this->follow($paymentId);
+        }, 3);
+    }
+
+    /** Every minute: tickets still open although all of their money is gone, because nobody told us. */
+    public function recover(): void
+    {
+        $gone = Payment::query()->withoutGlobalScopes()->where(fn ($query) => $query->whereNotNull('charged_back_at')
+            ->orWhere(fn ($query) => $query->where('refunded_cent', '>', 0)->whereColumn('refunded_cent', '>=', 'amount_cent')));
+
+        // A free ticket may outlive the refund of the others.
+        Order::query()->where('status', OrderStatus::Paid->value)->whereIn('payment_id', $gone->select('id'))
+            ->whereHas('tickets', fn ($query) => $query->where('status', TicketStatus::Valid->value)->whereNull('checked_in_at')->where('price_cent', '>', 0))
+            ->eachById(function (Order $order): void {
+                try {
+                    $this->closeDoor((int) $order->payment_id);
+                } catch (Throwable $e) {
+                    // One that fails must not keep the others waiting.
+                    report($e);
+                }
+            });
+    }
+
+    /**
+     * The wrong tap at the door is taken back. A used ticket outlives its
+     * refund, but this one was never used, so it goes the way of its money.
+     */
+    public function undone(Ticket $ticket): void
+    {
+        DB::transaction(function () use ($ticket): void {
+            $this->seats->hold($ticket->sale_id);
+            $order = Order::query()->whereKey($ticket->order_id)->lockForUpdate()->firstOrFail();
+            Ticket::query()->whereKey($ticket->id)->update(['checked_in_at' => null]);
+            $reason = Ticket::query()->whereKey($ticket->id)->lockForUpdate()->value('cancel_reason');
+
+            if ($reason === null) {
+                return;
+            }
+
+            $this->void($order, [$ticket->id], $reason);
+
+            if ($order->validTickets()->whereNotNull('cancel_reason')->doesntExist()) {
+                $this->settle($order, self::USED);
+            }
+        }, 3);
     }
 
     /**
@@ -257,7 +371,7 @@ class Refunds
     }
 
     /**
-     * The tickets behind refunded items, minus those cancelled for it before.
+     * The tickets behind refunded items, minus those that went for it before.
      *
      * From the ticket screen they are marked. From the payments screen it is only
      * known how many of each kind: first come those that are still owed because
@@ -275,7 +389,8 @@ class Refunds
             $ofType = $all->where('type_id', $typeId);
 
             $gone = $gone->concat($ofType
-                ->filter(fn (Ticket $ticket) => $ticket->status === TicketStatus::Valid || $ticket->cancel_reason === self::CAME_BACK)
+                ->filter(fn (Ticket $ticket) => $ticket->cancel_reason === self::CAME_BACK
+                    || ($ticket->status === TicketStatus::Valid && $ticket->cancel_reason === null))
                 ->sortByDesc(fn (Ticket $ticket) => [
                     $ticket->refund_requested_at?->getTimestamp() ?? 0,
                     $ticket->cancel_reason === self::CAME_BACK,
@@ -336,8 +451,10 @@ class Refunds
             $paidFor = $this->perType($order, $payment, $this->bookedLines($payment));
 
             foreach ($order->tickets()->where('cancel_reason', 'refunded')->where('price_cent', '>', 0)->get()->groupBy('type_id') as $typeId => $tickets) {
-                Ticket::query()->whereKey($tickets->sortByDesc('cancelled_at')->take(max(0, $tickets->count() - $paidFor->get($typeId, 0)))->pluck('id'))
-                    ->update(['cancel_reason' => self::CAME_BACK]);
+                $unpaid = $tickets->sortByDesc('cancelled_at')->take(max(0, $tickets->count() - $paidFor->get($typeId, 0)))->pluck('id');
+                Ticket::query()->whereKey($unpaid)->where('status', TicketStatus::Cancelled->value)->update(['cancel_reason' => self::CAME_BACK]);
+                // The guest was there and the seller has the money again.
+                Ticket::query()->whereKey($unpaid)->where('status', TicketStatus::Valid->value)->update(['cancel_reason' => null]);
             }
 
             $this->report($order, self::CAME_BACK);
@@ -352,16 +469,22 @@ class Refunds
                 return;
             }
 
-            if ($order->status === OrderStatus::Overbooked) {
-                // A bank can take back a part. The rest is still owed.
-                $taken = (int) DB::table('payment_chargebacks')->where('payment_id', $payment->getKey())->sum('amount_cent');
+            // A bank can take back a part. The rest is still owed.
+            $taken = (int) DB::table('payment_chargebacks')->where('payment_id', $payment->getKey())->sum('amount_cent');
+            $rest = $payment->amount_cent - $payment->refunded_cent - $taken;
 
-                if ($taken + $payment->refunded_cent >= $payment->amount_cent) {
-                    $this->isRepaid($order);
-                }
+            if ($order->status === OrderStatus::Overbooked && $rest <= 0) {
+                $this->isRepaid($order);
             }
 
-            $this->void($order, $order->validTickets()->pluck('id')->all(), 'chargeback');
+            $cancelled = $this->void($order, $order->validTickets()->pluck('id')->all(), 'chargeback');
+
+            if ($rest <= 0) {
+                $this->settle($order, self::REST);
+            } elseif ($cancelled > 0 && $taken > 0 && $rest > (int) $order->validTickets()->sum('price_cent')) {
+                // Payments refunds nothing after a chargeback, so a person has to.
+                $order->flag(self::REST);
+            }
         });
     }
 
@@ -402,7 +525,9 @@ class Refunds
      * as well. Every minute for all of them, so that the lists say so, and at
      * the door for the one that is being scanned.
      *
-     * @param  int|null  $only  The payment to look at. It is held until the end of the caller's transaction.
+     * Tickets marked before count as its own, and only what is missing is added.
+     *
+     * @param  int|null  $only  The payment to look at.
      */
     public function follow(?int $only = null): void
     {
@@ -412,8 +537,7 @@ class Refunds
                 // and then counted in both.
                 $payment = Payment::query()->withoutGlobalScopes()->lockForUpdate()->find($paymentId);
                 $lines = DB::table('payment_refund_requests')->where('payment_id', $paymentId)->value('lines');
-                $order = Order::query()->where('payment_id', $paymentId)->where('status', OrderStatus::Paid->value)
-                    ->whereDoesntHave('tickets', fn ($query) => $query->whereNotNull('refund_requested_at'))->first();
+                $order = Order::query()->where('payment_id', $paymentId)->where('status', OrderStatus::Paid->value)->first();
 
                 if ($payment === null || $lines === null || $order === null) {
                     return;
@@ -422,6 +546,7 @@ class Refunds
                 $lines = $this->bookedLines($payment)->concat((array) json_decode($lines, true, flags: JSON_THROW_ON_ERROR));
 
                 $order->validTickets()->whereKey($this->ticketsFor($order, $this->perType($order, $payment, $lines)))
+                    ->whereNull('refund_requested_at')->whereNull('checked_in_at')
                     ->update(['refund_requested_at' => Order::now()]);
             }, 3);
         }
@@ -539,11 +664,13 @@ class Refunds
      * already are stay as they are, so it can run twice.
      *
      * So does a ticket somebody has come in on. The seat is not free, whatever
-     * became of the money, and a person has to know.
+     * became of the money. The ticket remembers the reason, and a person has to
+     * know: once, so that a mark somebody has taken off does not come back.
      *
      * @param  list<int>  $ticketIds
+     * @return int How many are cancelled.
      */
-    private function void(Order $order, array $ticketIds, string $reason): void
+    private function void(Order $order, array $ticketIds, string $reason): int
     {
         $count = DB::transaction(function () use ($order, $ticketIds, $reason): int {
             $this->seats->hold($order->sale_id);
@@ -552,8 +679,9 @@ class Refunds
             [$used, $tickets] = $order->validTickets()->whereKey($ticketIds)->lockForUpdate()->get()
                 ->partition(fn (Ticket $ticket) => $ticket->checked_in_at !== null);
 
-            if ($used->isNotEmpty()) {
-                $order->flag('used_and_refunded');
+            if (Ticket::query()->whereKey($used->modelKeys())->whereNull('cancel_reason')
+                ->update(['cancel_reason' => $reason, 'refund_requested_at' => null]) > 0) {
+                $order->flag(self::USED);
             }
 
             if ($tickets->isEmpty()) {
@@ -575,5 +703,7 @@ class Refunds
         if ($count > 0) {
             SendNotice::tell($order->id, $reason, null, ['count' => $count]);
         }
+
+        return $count;
     }
 }

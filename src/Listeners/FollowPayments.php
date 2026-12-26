@@ -43,6 +43,8 @@ class FollowPayments
 
     public function handleChargedBack(PaymentChargedBack $event): void
     {
-        $this->refunds->chargedBack($event->payment);
+        // A bank takes back only what was paid. If nobody has told us about the
+        // payment, nobody will: payments does not deliver one that is disputed.
+        $this->office->confirm($event->payment);
     }
 }

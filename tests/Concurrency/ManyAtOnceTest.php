@@ -2,6 +2,7 @@
 
 use Goldnead\StatamicPayments\Models\Payment;
 use Goldnead\StatamicPayments\Support\Chargebacks;
+use Goldnead\StatamicPayments\Support\RefundRequests;
 use Goldnead\StatamicPayments\Support\Refunds as PaymentRefunds;
 use Goldnead\Tickets\BoxOffice;
 use Goldnead\Tickets\Door;
@@ -15,7 +16,8 @@ use Goldnead\Tickets\Models\Ticket;
 use Goldnead\Tickets\Refunds;
 use Goldnead\Tickets\Support\Quote;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /** The counters say what the tickets say, and nobody is over the limit. */
 function expectSeatsToAddUp(Sale $sale): void
@@ -194,31 +196,97 @@ it('ends the same whatever comes first, the money or its way back', function (bo
     expectSeatsToAddUp($sale);
 })->with(['refund' => false, 'refund and chargeback' => true])->repeat(5);
 
-it('gives nobody both entry and money', function () {
+it('lets in whoever came before the refund, and nobody after it', function (bool $fromTicketScreen, bool $isBooked) {
+    // Two kinds, so that marking the wrong one shows.
     $sale = $this->sale();
-    $order = $this->paidOrder($sale, [1]);
-    $this->provider->refundsLater = true;
-    $code = $order->tickets[0]->code;
+    $order = $this->paidOrder($sale, [1, 1]);
+    [$adult, $reduced] = $order->tickets->all();
+    $this->provider->refundsLater = ! $isBooked;
 
-    $answers = $this->atOnce(6, function (int $i) use ($sale, $order, $code) {
-        if ($i > 0) {
-            return app(Door::class)->scan($sale, $code)['result'];
+    $answers = $this->atOnce(8, function (int $i) use ($sale, $order, $adult, $reduced, $fromTicketScreen) {
+        if ($i > 1) {
+            return app(Door::class)->scan($sale, ($i % 2 ? $adult : $reduced)->code)['result'];
         }
 
-        // What payments does when somebody presses "refund" on its screen.
-        return DB::transaction(function () use ($order): string {
-            $payment = Payment::query()->lockForUpdate()->findOrFail($order->payment_id);
-            DB::table('payment_refund_requests')->insert([
-                'payment_id' => $payment->id, 'token' => (string) Str::uuid(), 'amount_cent' => 1500, 'created_at' => now(),
-                'lines' => json_encode([['payment_item_id' => $payment->items[0]->id, 'quantity' => 1, 'amount_cent' => 1500]]),
-            ]);
+        // Two people refund: the first one always this ticket, the other one the other kind.
+        try {
+            if ($i === 1) {
+                return 'took '.app(Refunds::class)->cancel($order, [$reduced->id]);
+            }
 
-            return $order->tickets()->whereNotNull('checked_in_at')->exists() ? 'refund after entry' : 'refund';
-        });
+            if ($fromTicketScreen) {
+                return 'took '.app(Refunds::class)->cancel($order, [$adult->id]);
+            }
+
+            $requests = app(RefundRequests::class);
+            $payment = $order->payment();
+            $item = $payment->items->firstWhere('amount_cent', 1500);
+            $requests->confirm($payment, $requests->preview($payment, [['payment_item_id' => $item->id, 'quantity' => 1]])['token']);
+
+            return 'took 1';
+        } catch (RefundFailed|HttpException|ValidationException) {
+            return 'refused';
+        }
     });
 
-    // Somebody who came in before the refund was asked for is inside. Nobody comes in after it.
-    expect($answers[0])->toBe(in_array('ok', $answers, true) ? 'refund after entry' : 'refund');
+    foreach ($answers as $answer) {
+        expect($answer)->toBeIn(['ok', 'used', 'cancelled', 'took 0', 'took 1', 'refused']);
+    }
+
+    // Each ticket on its own: is its money gone or going, and did somebody come in on it?
+    $lines = DB::table('payment_refunds')->pluck('lines')->concat(DB::table('payment_refund_requests')->pluck('lines'))
+        ->flatMap(fn (string $json) => json_decode($json, true))->pluck('amount_cent')->all();
+
+    foreach ([[$adult, 1500, [3, 5, 7]], [$reduced, 950, [2, 4, 6]]] as [$ticket, $cent, $doors]) {
+        $ticket->refresh();
+        $entries = count(array_filter($doors, fn (int $i) => $answers[$i] === 'ok'));
+        $isRefunded = in_array($cent, $lines, true);
+
+        expect($entries)->toBe($ticket->checked_in_at === null ? 0 : 1);
+
+        if (! $isRefunded) {
+            // Nothing happened to its money, so nothing happened to the ticket.
+            expect($ticket->status)->toBe(TicketStatus::Valid)->and($ticket->cancel_reason)->toBeNull();
+        } elseif ($entries === 1) {
+            // In before it. The seat stays taken, and once it is booked somebody has to look.
+            expect($ticket->status)->toBe(TicketStatus::Valid)->and($ticket->cancel_reason)->toBe($isBooked ? 'refunded' : null);
+        } elseif ($isBooked) {
+            expect($ticket->status)->toBe(TicketStatus::Cancelled);
+        }
+
+        // Whatever came first: nobody comes in on it any more.
+        if ($isRefunded) {
+            expect(app(Door::class)->scan($sale, $ticket->code)['result'])->not->toBe('ok');
+        }
+    }
+
+    // Nothing twice.
+    expect(count($lines))->toBe(count(array_unique($lines)));
+    expectSeatsToAddUp($sale);
+})->with(['from the ticket screen' => true, 'from the payments screen' => false])
+    ->with(['booked at once' => true, 'under way' => false])->repeat(3);
+
+it('takes a wrong tap back while the bank takes the money', function () {
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [2]);
+    [$first, $second] = $order->tickets->all();
+    app(Door::class)->admit($first);
+    app(Door::class)->admit($second);
+    $payment = $order->payment();
+
+    $answers = $this->atOnce(9, function (int $i) use ($payment, $first, $second) {
+        match ($i % 3) {
+            0 => app(Door::class)->undo($first->fresh()),
+            1 => app(Door::class)->undo($second->fresh()),
+            2 => app(Chargebacks::class)->record($payment, 'chb_1', 3000),
+        };
+
+        return 'done';
+    });
+
+    expect(array_unique($answers))->toBe(['done'])
+        ->and($order->tickets()->where('status', TicketStatus::Cancelled->value)->whereNull('checked_in_at')->count())->toBe(2);
+    expectSeatsToAddUp($sale);
 })->repeat(5);
 
 it('lets one ticket in at one of eight doors', function () {

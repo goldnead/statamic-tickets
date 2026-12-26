@@ -93,7 +93,7 @@ class SaleController extends Controller
                 ['label' => __('tickets::cp.sold'), 'value' => $sold.' / '.$sale->capacity],
                 ['label' => __('tickets::cp.reserved'), 'value' => $sale->taken - $sold],
                 ['label' => __('tickets::cp.free'), 'value' => $sale->free()],
-                ['label' => __('tickets::cp.revenue'), 'value' => Money::display((int) (clone $valid)->sum('price_cent'), Quote::currency())],
+                ['label' => __('tickets::cp.revenue'), 'value' => Money::display((int) (clone $valid)->whereNull('cancel_reason')->sum('price_cent'), Quote::currency())],
                 ['label' => __('tickets::cp.checked_in'), 'value' => (clone $valid)->whereNotNull('checked_in_at')->count()],
             ],
             'types' => $sale->types->map(fn (TicketType $type) => [

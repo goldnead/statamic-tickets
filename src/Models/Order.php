@@ -38,7 +38,7 @@ use Illuminate\Support\Str;
 class Order extends Model
 {
     /** What can be wrong with an order, from bad to worse. */
-    private const PROBLEMS = ['not_told', 'used_and_refunded', 'refund_failed', 'refund_came_back', 'paid_twice'];
+    private const PROBLEMS = ['not_told', 'used_and_refunded', 'refund_failed', 'refund_came_back', 'rest_owed', 'paid_twice'];
 
     protected $table = 'ticket_orders';
 

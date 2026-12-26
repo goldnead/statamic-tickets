@@ -2,7 +2,6 @@
 
 namespace Goldnead\Tickets;
 
-use Goldnead\StatamicPayments\Models\Payment;
 use Goldnead\Tickets\Enums\TicketStatus;
 use Goldnead\Tickets\Models\Order;
 use Goldnead\Tickets\Models\Sale;
@@ -39,10 +38,8 @@ class Door
     public function admit(Ticket $ticket): array
     {
         $admitted = DB::transaction(function () use ($ticket): bool {
-            // A refund asked for a second ago on the payments screen counts. The
-            // payment is held until the ticket is used, so none can slip in.
             if ($ticket->order->payment_id !== null) {
-                $this->refunds->follow($ticket->order->payment_id);
+                $this->refunds->closeDoor($ticket->order->payment_id);
             }
 
             // Two phones at two doors, one ticket: the database lets one of them win.
@@ -66,15 +63,7 @@ class Door
     /** For the wrong tap in the list. */
     public function undo(Ticket $ticket): void
     {
-        DB::transaction(function () use ($ticket): void {
-            $payment = Payment::query()->withoutGlobalScopes()->lockForUpdate()->find($ticket->order->payment_id);
-            $ticket->forceFill(['checked_in_at' => null])->save();
-
-            // A used ticket outlives its refund. This one is not used any more.
-            if ($payment !== null) {
-                $this->refunds->catchUp($payment);
-            }
-        }, 3);
+        $this->refunds->undone($ticket);
     }
 
     /**

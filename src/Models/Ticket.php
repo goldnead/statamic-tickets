@@ -19,7 +19,7 @@ use Illuminate\Support\Carbon;
  * @property Carbon|null $checked_in_at
  * @property Carbon|null $refund_requested_at
  * @property Carbon|null $cancelled_at
- * @property string|null $cancel_reason
+ * @property string|null $cancel_reason On a used ticket: it stays valid, but its money is gone.
  * @property Order $order
  * @property TicketType $type
  */

@@ -290,8 +290,9 @@ class BoxOffice
                     'order' => $order->uuid, 'first_payment' => $order->payment_id, 'second_payment' => $payment->getKey(),
                 ]);
 
-                // Two payments of nothing are no problem.
-                if ($payment->amount_cent > $payment->refunded_cent) {
+                // Two payments of nothing are no problem, and neither is one
+                // the bank has taken care of.
+                if ($payment->amount_cent > $payment->refunded_cent && $payment->charged_back_at === null) {
                     $order->flag('paid_twice');
                 }
             }
@@ -391,12 +392,14 @@ class BoxOffice
      *
      * Payments notes the money and then tells us, once. A server that breaks
      * off in between leaves a buyer who has paid and an order that knows
-     * nothing, released ones included.
+     * nothing, released ones included. One the bank has taken money back from
+     * was paid as well, and the seller may still have a part of it.
      */
     public function deliver(): void
     {
-        $paid = Payment::query()->withoutGlobalScopes()->where('status', Payment::STATUS_PAID)
-            ->whereNull('charged_back_at')->whereColumn('refunded_cent', '<', 'amount_cent')->select('id');
+        $paid = Payment::query()->withoutGlobalScopes()
+            ->where(fn ($query) => $query->where('status', Payment::STATUS_PAID)->orWhereNotNull('charged_back_at'))
+            ->whereColumn('refunded_cent', '<', 'amount_cent')->select('id');
 
         Order::query()->whereIn('status', [OrderStatus::Held->value, OrderStatus::Released->value])->whereIn('payment_id', $paid)
             ->eachById(function (Order $order): void {

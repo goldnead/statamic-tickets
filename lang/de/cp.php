@@ -152,6 +152,7 @@ return [
         'refund_failed' => 'Erstattung fehlgeschlagen',
         'refund_came_back' => 'Erstattung kam zurück',
         'paid_twice' => 'doppelt bezahlt',
+        'rest_owed' => 'Bank holte einen Teil zurück, Rest bitte erstatten',
         'used_and_refunded' => 'Geld zurück, Karte war schon benutzt',
         'not_told' => 'Nachricht nicht verschickt',
     ],

@@ -24,7 +24,16 @@ permissions and published views are part of the public API from the first releas
 - Tickets that were refunded or charged back before they had been handed out could end up valid.
 - Two people who refunded the same order at the same moment, one on the ticket screen and one on the
   payments screen, could send the money for one ticket twice.
-- A refund started on the payments screen closed the door for its ticket only within a minute.
+- A refund started on the payments screen closed the door for its ticket only within a minute, and not at
+  all while another ticket of the same order was marked.
+- When the server broke off right after a chargeback or a full refund in the provider's dashboard, the
+  tickets still opened the door. The door looks at the payment itself now, and `tickets:release` catches
+  up on what was missed.
+- When the bank took back only a part of the money, the tickets were gone and nobody was told about the
+  rest. The order is marked "bank took back a part, please refund the rest".
+- A refund whose answer was lost could cancel another ticket than the chosen one after a second try.
+- Taking a check-in back in the same moment as a chargeback could end in a database error.
+- The revenue of a sale still counted used tickets whose money had gone back.
 - An overbooked order could not be refunded any more after a part of it had been.
 - When the e-mail about a refund could not be sent, the refund was shown as failed.
 - After a double click whose first request failed, the second one could lead to a payment page for
