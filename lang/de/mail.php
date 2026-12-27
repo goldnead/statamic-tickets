@@ -44,7 +44,7 @@ return [
     ],
     'refund_came_back_seller' => [
         'subject' => 'Erstattung kam zurück: Bestellung :number für :event',
-        'body' => 'die Erstattung für die Bestellung :number von :name ist nicht angekommen, das Geld ist wieder da. Die Karten für :event am :when bleiben storniert. Bitte klären, wie :name das Geld bekommt, zum Beispiel per Überweisung oder mit einer neuen Erstattung unter Zahlungen.',
+        'body' => 'die Erstattung für die Bestellung :number von :name ist nicht angekommen, das Geld ist wieder da. Die Karten für :event am :when bleiben storniert. Bitte klären, wie :name das Geld bekommt, zum Beispiel per Überweisung oder mit einer neuen Erstattung unter Zahlungen. Läuft schon eine neue Erstattung, ist nichts zu tun.',
     ],
     'overbooked_seller' => [
         'subject' => 'Bitte erstatten: Bestellung :number für :event',

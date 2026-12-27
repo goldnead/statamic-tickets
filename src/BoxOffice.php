@@ -299,8 +299,10 @@ class BoxOffice
         }
 
         if ($order->status === OrderStatus::Overbooked) {
+            // What the buyer gets in all stays the same, however much of it is
+            // back when the e-mail goes out. The seller is asked for the rest.
             SendNotice::tell($order->id, 'overbooked', null, ['owed_cent' => $owed]);
-            SendNotice::tell($order->id, 'overbooked_seller', $order->sale->seller->email, ['owed_cent' => $owed]);
+            SendNotice::tell($order->id, 'overbooked_seller', $order->sale->seller->email);
         }
 
         if ($order->status !== OrderStatus::Paid) {

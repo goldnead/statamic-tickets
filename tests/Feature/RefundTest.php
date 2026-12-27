@@ -14,6 +14,7 @@ use Goldnead\Tickets\Enums\TicketStatus;
 use Goldnead\Tickets\Exceptions\RefundFailed;
 use Goldnead\Tickets\Jobs\SendNotice;
 use Goldnead\Tickets\Mail\Notice;
+use Goldnead\Tickets\Models\Order;
 use Goldnead\Tickets\Refunds;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
@@ -295,6 +296,44 @@ it('waits with "done" until the refund that pays the debt is through', function 
 
     // Paid with it was the first ticket, and nobody lost another one.
     expect($order->validTickets()->pluck('id')->all())->toBe([$other->id])->and($order->fresh()->problem)->toBeNull();
+});
+
+it('asks the seller for nothing that was done while the e-mail was waiting', function (string $kind, Closure $given, Closure $meanwhile, ?int $owed) {
+    $order = $this->paidOrder($this->sale(), [2]);
+    $given->call($this, $order);
+    $send = fn () => dispatch_sync(new SendNotice($order->id, $kind, 'chor@example.test', ['tickets' => 'Normalpreis']));
+    Mail::fake();
+    $send();
+    Mail::assertSent(Notice::class, 1);
+
+    // The queue was late, or the mail server down.
+    $meanwhile->call($this, $order->fresh());
+    Mail::fake();
+    $send();
+
+    Mail::assertSent(Notice::class, $owed === null ? 0 : 1);
+    $owed === null || Mail::assertSent(Notice::class, fn (Notice $mail) => str_contains($mail->content()->with['text'], Money::display($owed, 'EUR')));
+})->with(function (): array {
+    $overbooked = function (Order $order): void {
+        $order->tickets()->update(['status' => TicketStatus::Released]);
+        $order->forceFill(['status' => OrderStatus::Overbooked])->save();
+    };
+    $cameBack = function (Order $order): void {
+        app(Refunds::class)->cancel($order, [$order->tickets[0]->id]);
+        app(PaymentRefunds::class)->releaseFailed($order->payment(), $this->provider->refunds[0]);
+    };
+    $done = fn (Order $order) => app(Refunds::class)->done($order, $order->state());
+
+    return [
+        'overbooked, a part is back' => ['overbooked_seller', $overbooked, fn (Order $order) => refundOneOnThePaymentsScreen($order), 1500],
+        'overbooked, all of it is back' => ['overbooked_seller', $overbooked, fn (Order $order) => app(Refunds::class)->cancel($order), null],
+        'overbooked, and it is on its way' => ['overbooked_seller', $overbooked, function (Order $order): void {
+            $this->provider->refundsLater = true;
+            app(Refunds::class)->cancel($order);
+        }, null],
+        'a refund came back, and was paid by hand' => ['refund_came_back_seller', $cameBack, $done, null],
+        'a refund failed, and somebody has seen to it' => ['refund_failed_seller', fn (Order $order) => $order->flag('refund_failed'), $done, null],
+    ];
 });
 
 it('takes no amount as paid that was not on the screen', function () {

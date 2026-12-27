@@ -3,9 +3,11 @@
 use Goldnead\StatamicPayments\Models\Payment;
 use Goldnead\Tickets\Enums\OrderStatus;
 use Goldnead\Tickets\Integrations\PersonalData;
+use Goldnead\Tickets\Jobs\SendNotice;
 use Goldnead\Tickets\Mail\Notice;
 use Goldnead\Tickets\Models\Order;
 use Goldnead\Tickets\Models\Sale;
+use Goldnead\Tickets\Refunds;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Validation\ValidationException;
 use Statamic\Facades\Antlers;
@@ -55,6 +57,23 @@ it('tells everybody when the date moves, with the old time and the new one', fun
         return $mail->kind === 'moved' && str_contains($html, $before) && str_contains($html, $sale->fresh()->when());
     });
 });
+
+it('does not call tickets valid that are not any more when the e-mail about a new time goes out late', function (Closure $meanwhile) {
+    $order = $this->paidOrder($this->sale(), [1]);
+    $notice = new SendNotice($order->id, 'moved', null, ['previous' => now()->toIso8601String()]);
+    Mail::fake();
+    dispatch_sync(clone $notice);
+    Mail::assertSent(Notice::class, 1);
+
+    $meanwhile($order);
+    Mail::fake();
+    dispatch_sync(clone $notice);
+
+    Mail::assertNotSent(Notice::class);
+})->with([
+    'called off' => [fn (Order $order) => $order->sale->occurrence->cancel()],
+    'refunded' => [fn (Order $order) => app(Refunds::class)->cancel($order)],
+]);
 
 it('does not let a date go that somebody has ordered for', function () {
     $sale = $this->sale();

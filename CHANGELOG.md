@@ -45,6 +45,9 @@ Run `php artisan migrate` after the update.
   meantime that it was working on it.
 - When the bank had taken back a part of a payment before the order turned out to be overbooked, the e-mails
   still promised the buyer, and asked of the seller, the whole amount.
+- An e-mail that asks the seller for a refund and was stuck in the queue is no longer sent when the refund
+  has been made in the meantime, and it asks for the rest when a part has. The one about a new time is not sent
+  either when the date has been called off or the tickets have been refunded since.
 - When the bank took back a second payment without saying how much, the order stayed "paid twice".
 - **Send tickets again** could write an old address back into an order that had been corrected or erased
   while the form was open. Nothing is sent now, and you are asked to look again.

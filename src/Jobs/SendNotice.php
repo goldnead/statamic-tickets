@@ -3,12 +3,15 @@
 namespace Goldnead\Tickets\Jobs;
 
 use Goldnead\BrandContext\Sending\BrandMailer;
+use Goldnead\Tickets\Enums\OrderStatus;
 use Goldnead\Tickets\Mail\Notice;
 use Goldnead\Tickets\Models\Order;
+use Goldnead\Tickets\Refunds;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Throwable;
 
 /**
@@ -55,17 +58,37 @@ class SendNotice implements ShouldQueue
         });
     }
 
-    public function handle(BrandMailer $mailer): void
+    public function handle(BrandMailer $mailer, Refunds $refunds): void
     {
         $order = Order::query()->findOrFail($this->orderId);
         $to = $this->to ?? $order->email;
+        $data = $this->data;
 
         // The buyer's address has been erased in the meantime.
         if ($to === null) {
             return;
         }
 
-        $sent = $mailer->send($order->sale->brand_id, $to, $this->to === null ? $order->name : null, (new Notice($order, $this->kind, $this->data))
+        // The queue can be late, and somebody quicker. What is not true any
+        // more is not sent: nobody is asked for money that is back, on its way,
+        // or has been seen to.
+        if ($this->kind === 'overbooked_seller') {
+            $data['owed_cent'] = $order->status === OrderStatus::Overbooked && ! $refunds->hasToWait($order) ? $refunds->outstanding($order) : 0;
+        }
+
+        $isDone = match ($this->kind) {
+            'overbooked_seller' => $data['owed_cent'] === 0,
+            'refund_failed_seller', 'refund_came_back_seller' => ! in_array(Str::beforeLast($this->kind, '_seller'), explode(',', (string) $order->getRawOriginal('problem')), true),
+            // It says that the tickets stay valid.
+            'moved' => $order->sale->occurrence->isCancelled() || $order->validTickets()->doesntExist(),
+            default => false,
+        };
+
+        if ($isDone) {
+            return;
+        }
+
+        $sent = $mailer->send($order->sale->brand_id, $to, $this->to === null ? $order->name : null, (new Notice($order, $this->kind, $data))
             ->locale($order->locale ?? app()->getLocale()));
 
         // The brand has no sender address. Trying again would not change that.
