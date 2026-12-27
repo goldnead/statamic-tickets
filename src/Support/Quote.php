@@ -111,6 +111,23 @@ final class Quote
         return array_column(array_map(fn (array $line) => ['uuid' => $line['type']->uuid, 'quantity' => $line['quantity']], $this->lines), 'quantity', 'uuid');
     }
 
+    /**
+     * A fingerprint of what the order page says: from whom, for which evening,
+     * which tickets, and for how much. Whoever presses the button agrees to
+     * that, and to nothing that has changed since.
+     */
+    public function seen(): string
+    {
+        $date = $this->sale->occurrence;
+
+        return hash('sha256', json_encode([
+            $this->sale->seller->only('id', 'name', 'address'),
+            $date->starts_at->getTimestamp(), $date->locationLine(),
+            self::currency(),
+            array_map(fn (array $line) => [$line['type']->only('uuid', 'name', 'price_cent'), $line['quantity']], $this->lines),
+        ], JSON_THROW_ON_ERROR));
+    }
+
     public static function currency(): string
     {
         return strtoupper((string) config('statamic-payments.currency', 'EUR'));

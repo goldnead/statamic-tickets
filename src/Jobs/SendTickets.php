@@ -5,6 +5,7 @@ namespace Goldnead\Tickets\Jobs;
 use Goldnead\BrandContext\Sending\BrandMailer;
 use Goldnead\Tickets\Mail\TicketsMail;
 use Goldnead\Tickets\Models\Order;
+use Goldnead\Tickets\Refunds;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 
@@ -28,9 +29,10 @@ class SendTickets implements ShouldQueue
         $this->afterCommit();
     }
 
-    public function handle(BrandMailer $mailer): void
+    public function handle(BrandMailer $mailer, Refunds $refunds): void
     {
         $order = Order::query()->findOrFail($this->orderId);
+        $refunds->closeDoor($order->payment_id);
 
         // Everything cancelled or about to be, or the address is gone: nothing left to send.
         if ($order->email === null || $order->goodTickets()->isEmpty()) {

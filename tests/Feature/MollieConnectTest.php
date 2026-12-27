@@ -354,15 +354,16 @@ it('takes no payment for an account that was disconnected a moment ago', functio
     expect($this->mollie->payments)->toBe([]);
 });
 
-it('sells for whoever the sale belongs to when the seats are taken', function () {
+it('sells for nobody when the sale gets another seller before the seats are taken', function () {
     $sale = $this->sale(['seller_id' => ($this->choir)()->id]);
     $quote = Quote::for($sale->load('seller', 'types'), [$sale->types[0]->uuid => 1]);
     Sale::query()->whereKey($sale->id)->update(['seller_id' => ($this->choir)('Nebenan')->id]);
 
-    app(BoxOffice::class)->order($quote, 'Gerda Gast', 'gast@example.test', 'browser-1');
-
-    expect($this->mollie->payments[$this->mollie->lastId()]['account'])->toBe('Nebenan')
-        ->and($this->lastOrder()->payment()->meta['sold_by'])->toBe('Chor Nebenan');
+    // Neither to the one the buyer has not seen, nor to the one who does not sell any more.
+    expect(fn () => app(BoxOffice::class)->order($quote, 'Gerda Gast', 'gast@example.test', 'browser-1'))
+        ->toThrow(OrderRefused::class, __('tickets::public.refused.changed'))
+        ->and($this->mollie->payments)->toBe([])
+        ->and($sale->fresh()->taken)->toBe(0)->and($sale->orders()->count())->toBe(0);
 });
 
 it('keeps the seller of a sale once somebody has ordered', function () {

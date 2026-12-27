@@ -198,6 +198,7 @@ return [
         'resend' => 'Send tickets again',
         'resend_button' => 'Send',
         'resend_confirm' => 'You can correct a wrong address here.|All :count orders go to the address they were placed with.',
+        'resend_changed' => 'Not sent: the address or the tickets have changed in the meantime. Please look again: :orders',
         'resent' => 'Tickets sent.|Tickets for :count orders sent.',
     ],
 

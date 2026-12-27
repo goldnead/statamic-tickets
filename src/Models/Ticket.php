@@ -64,6 +64,16 @@ class Ticket extends Model
         return $this->status === TicketStatus::Valid && ($this->refund_requested_at === null || $this->checked_in_at !== null);
     }
 
+    /**
+     * Whether its code may be handed out. Not when its money is gone or on its
+     * way back, also if somebody is inside on it: once the check-in is taken
+     * back, the ticket is worth nothing.
+     */
+    public function isGood(): bool
+    {
+        return $this->status === TicketStatus::Valid && $this->refund_requested_at === null && $this->cancel_reason === null;
+    }
+
     /** The end of the code, for lists. Enough to tell two apart, not enough to get in. */
     public function shortCode(): string
     {

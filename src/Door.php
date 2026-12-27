@@ -38,9 +38,7 @@ class Door
     public function admit(Ticket $ticket): array
     {
         $admitted = DB::transaction(function () use ($ticket): bool {
-            if ($ticket->order->payment_id !== null) {
-                $this->refunds->closeDoor($ticket->order->payment_id);
-            }
+            $this->refunds->closeDoor($ticket->order->payment_id);
 
             // Two phones at two doors, one ticket: the database lets one of them win.
             return Ticket::query()->whereKey($ticket->id)
@@ -60,10 +58,23 @@ class Door
         ] + $this->describe($ticket);
     }
 
-    /** For the wrong tap in the list. */
-    public function undo(Ticket $ticket): void
+    /**
+     * For the wrong tap in the list. Takes back the check-in this ticket was
+     * loaded with, and no later one.
+     *
+     * @return array<string, mixed>
+     */
+    public function undo(Ticket $ticket): array
     {
         $this->refunds->undone($ticket);
+
+        return $this->now($ticket->refresh());
+    }
+
+    /** @return array<string, mixed> What has become of a check-in somebody wants to take back. */
+    public function now(Ticket $ticket): array
+    {
+        return $ticket->checked_in_at === null ? ['result' => 'undone'] : ['result' => 'used'] + $this->describe($ticket);
     }
 
     /**
@@ -114,6 +125,8 @@ class Door
             'code' => $ticket->shortCode(),
             'admits' => $ticket->admits(),
             'checked_in' => $ticket->checked_in_at?->copy()->setTimezone($sale->occurrence->effectiveTimezone())->format('H:i'),
+            // Which check-in it is, for taking it back.
+            'since' => $ticket->checked_in_at?->getTimestamp(),
         ];
     }
 }

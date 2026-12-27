@@ -8,13 +8,13 @@
     @if ($sale->occurrence->isCancelled())<p class="notice problem">{{ __('tickets::public.cancelled') }}</p>@endif
 
     @if ($status === 'paid')
-        @if ($order->tickets->contains(fn ($ticket) => $ticket->admits()))
+        @if ($order->tickets->contains(fn ($ticket) => $ticket->isGood()))
             <p>{{ $order->email ? __('tickets::public.status.paid', ['email' => $order->email]) : '' }} {{ __('tickets::public.show_codes') }}</p>
         @endif
         <ul class="codes">
             @foreach ($order->tickets as $ticket)
                 <li @class(['gone' => ! $ticket->admits()])>
-                    @if ($ticket->admits())<span role="img" aria-label="{{ __('tickets::public.code_for', ['type' => $ticket->type->name]) }}">{!! \Goldnead\Tickets\Support\Qr::svg($ticket->code) !!}</span>@endif
+                    @if ($ticket->isGood())<span role="img" aria-label="{{ __('tickets::public.code_for', ['type' => $ticket->type->name]) }}">{!! \Goldnead\Tickets\Support\Qr::svg($ticket->code) !!}</span>@endif
                     <span>
                         <strong>{{ $ticket->type->name }}</strong><br>
                         {{ $order->name }}<br>
@@ -25,7 +25,7 @@
                 </li>
             @endforeach
         </ul>
-        @if ($order->tickets->contains(fn ($ticket) => $ticket->admits()))
+        @if ($order->tickets->contains(fn ($ticket) => $ticket->isGood()))
             <button class="button plain" type="button" onclick="window.print()">{{ __('tickets::public.print') }}</button>
         @endif
         <p class="small no-print" style="margin-top:1rem"><a href="{{ route('statamic.events.occurrence', ['uuid' => $sale->occurrence->uuid]) }}">{{ __('tickets::public.calendar') }}</a></p>

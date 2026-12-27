@@ -82,10 +82,10 @@ class Order extends Model
         return $this->tickets()->where('status', TicketStatus::Valid->value);
     }
 
-    /** @return Collection<int, Ticket> The ones that open the door, for whatever hands out their codes. */
+    /** @return Collection<int, Ticket> The ones whose code may be handed out. Up to date after {@see Refunds::closeDoor()}. */
     public function goodTickets(): Collection
     {
-        return $this->validTickets()->with('type')->get()->filter(fn (Ticket $ticket) => $ticket->admits())->values();
+        return $this->tickets()->with('type')->get()->filter(fn (Ticket $ticket) => $ticket->isGood())->values();
     }
 
     public function payment(): ?Payment

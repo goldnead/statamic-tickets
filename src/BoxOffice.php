@@ -74,7 +74,7 @@ class BoxOffice
     {
         $sale = $quote->sale;
         $openKey = hash('sha256', json_encode([
-            $buyerKey, $sale->id, $quote->query(), $quote->totalCent, mb_strtolower($email), $name,
+            $buyerKey, $sale->id, $quote->seen(), mb_strtolower($email), $name,
         ], JSON_THROW_ON_ERROR));
 
         // One open order per browser and date. Without this, going back and
@@ -96,6 +96,13 @@ class BoxOffice
         try {
             return DB::transaction(function () use ($quote, $sale, $name, $email, $buyerKey, $openKey): Order {
                 $this->seats->take($sale->id, $quote->quantities());
+
+                // The seats hold the sale, and from the first order on it keeps
+                // its seller. Until now it could get another one, and the money
+                // would go to somebody the buyer has not seen.
+                if ((int) DB::table('ticket_sales')->where('id', $sale->id)->lockForUpdate()->value('seller_id') !== $quote->sale->seller->id) {
+                    throw OrderRefused::because('changed');
+                }
 
                 $order = Order::create([
                     'sale_id' => $sale->id,
@@ -142,8 +149,8 @@ class BoxOffice
             return $url;
         }
 
-        // Read again: from the order on, a sale keeps its seller. The quote may
-        // be older than the last change.
+        // Read again: the account of the seller may be another one than when
+        // the quote was made.
         $seller = $order->sale->seller;
         $gateway = $seller->gateway();
 

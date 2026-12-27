@@ -7,6 +7,7 @@ use Goldnead\StatamicPayments\Support\Refunds as PaymentRefunds;
 use Goldnead\Tickets\Door;
 use Goldnead\Tickets\Enums\OrderStatus;
 use Goldnead\Tickets\Mail\TicketsMail;
+use Goldnead\Tickets\Models\Order;
 use Goldnead\Tickets\Models\Sale;
 use Goldnead\Tickets\Models\Seller;
 use Goldnead\Tickets\Models\Ticket;
@@ -134,19 +135,45 @@ it('refunds no other ticket when somebody comes in on the chosen one before the 
         ->and(__('tickets::cp.refund.changed'))->not->toContain('tickets::');
 })->with(['one of two' => [2, [0]], 'one of three' => [3, [0]], 'two of three' => [3, [0, 1]], 'the only one' => [1, [0]]]);
 
-it('sends no code that is refused at the door', function () {
+it('hands out no code that is refused at the door', function (bool $isUsed, Closure $refund) {
     $this->signIn();
     $order = $this->paidOrder($this->sale(), [2]);
-    [$gone, $good] = $order->tickets->all();
+    [$good, $gone] = $order->tickets->all();
+    $isUsed && app(Door::class)->admit($good) && app(Door::class)->admit($gone);
     $this->provider->refundsLater = true;
-    app(Refunds::class)->cancel($order, [$gone->id]);
+    $refund($order, $gone);
+    Mail::fake();
+
+    // One of the two, on the page and in the mail.
+    expect(substr_count((string) $this->get($order->url())->assertOk()->getContent(), '<svg'))->toBe(1);
+    $this->postJson(cp_route('tickets.orders.actions.run'), [
+        'action' => 'tickets_resend', 'selections' => [$order->id], 'context' => [],
+        'values' => ['email' => 'gast@example.test', 'seen' => 'gast@example.test'],
+    ])->assertOk()->assertJsonPath('message', trans_choice('tickets::cp.action.resent', 1));
+
+    Mail::assertSent(TicketsMail::class, fn (TicketsMail $mail) => $mail->content()->with['tickets']->modelKeys() === [$good->id]);
+})->with([
+    'refunded on the ticket screen' => [false, fn ($order, $gone) => app(Refunds::class)->cancel($order, [$gone->id])],
+    // Before the scheduler has seen it.
+    'refunded on the payments screen just now' => [false, fn ($order) => refundOneOnThePaymentsScreen($order)],
+    'used, and refunded on the payments screen' => [true, fn ($order) => refundOneOnThePaymentsScreen($order)],
+]);
+
+it('says so when there is nothing left to send', function () {
+    $this->signIn();
+    $order = $this->paidOrder($this->sale(), [1]);
+    $mailedAt = $order->mailed_at;
+    $this->provider->refundsLater = true;
+    refundOneOnThePaymentsScreen($order);
     Mail::fake();
 
     $this->postJson(cp_route('tickets.orders.actions.run'), [
-        'action' => 'tickets_resend', 'selections' => [$order->id], 'values' => ['email' => 'gerda@example.test'], 'context' => [],
-    ])->assertOk();
+        'action' => 'tickets_resend', 'selections' => [$order->id], 'context' => [],
+        'values' => ['email' => 'gast@example.test', 'seen' => 'gast@example.test'],
+    ])->assertOk()->assertJsonPath('success', false)->assertJsonPath('message', __('tickets::cp.action.resend_changed', ['orders' => $order->number()]));
 
-    Mail::assertSent(TicketsMail::class, fn (TicketsMail $mail) => $mail->content()->with['tickets']->modelKeys() === [$good->id]);
+    Mail::assertNothingSent();
+    expect($order->fresh()->mailed_at)->toEqual($mailedAt)->and(__('tickets::cp.action.resend_changed'))->not->toContain('tickets::');
 });
 
 it('sends the tickets again to a corrected address', function () {
@@ -155,12 +182,31 @@ it('sends the tickets again to a corrected address', function () {
     Mail::fake();
 
     $this->postJson(cp_route('tickets.orders.actions.run'), [
-        'action' => 'tickets_resend', 'selections' => [$order->id], 'values' => ['email' => 'right@example.test'], 'context' => [],
+        'action' => 'tickets_resend', 'selections' => [$order->id], 'context' => [],
+        'values' => ['email' => 'right@example.test', 'seen' => 'gast@example.test'],
     ])->assertOk();
 
     Mail::assertSent(TicketsMail::class, fn (TicketsMail $mail) => $mail->hasTo('right@example.test'));
     expect($order->fresh()->email)->toBe('right@example.test');
 });
+
+it('sends no ticket to an address that was corrected or erased while the form was open', function (Closure $change, ?string $email) {
+    $this->signIn();
+    $order = $this->paidOrder($this->sale(), [1]);
+    $change($order);
+    Mail::fake();
+
+    $this->postJson(cp_route('tickets.orders.actions.run'), [
+        'action' => 'tickets_resend', 'selections' => [$order->id], 'context' => [],
+        'values' => ['email' => 'gast@example.test', 'seen' => 'gast@example.test'],
+    ])->assertOk()->assertJsonPath('success', false);
+
+    Mail::assertNothingSent();
+    expect($order->fresh()->email)->toBe($email);
+})->with([
+    'corrected' => [fn ($order) => $order->update(['email' => 'right@example.test']), 'right@example.test'],
+    'erased' => [fn ($order) => Order::forget(Order::query()->whereKey($order->id)), null],
+]);
 
 it('refunds everybody, but only when the date is called off', function () {
     $this->signIn();

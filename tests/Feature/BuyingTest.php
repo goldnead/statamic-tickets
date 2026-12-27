@@ -9,6 +9,7 @@ use Goldnead\Tickets\Mail\Notice;
 use Goldnead\Tickets\Mail\TicketsMail;
 use Goldnead\Tickets\Models\Order;
 use Goldnead\Tickets\Models\Ticket;
+use Goldnead\Tickets\Support\Quote;
 use Illuminate\Support\Facades\Mail;
 
 it('sells tickets from the choice to the e-mail', function () {
@@ -24,11 +25,12 @@ it('sells tickets from the choice to the e-mail', function () {
 
     // § 312j BGB: what, how much, who, and the words on the button.
     app()->setLocale('de');
-    $this->get($sale->url(['t' => $wanted]))->assertOk()
+    $page = $this->get($sale->url(['t' => $wanted]))->assertOk()
         ->assertSee('2 × Normalpreis')->assertSee('39,50 €')->assertSee('Chor Klangfarben e. V.')->assertSee('Musterweg 1, 76131 Karlsruhe')
         ->assertSee('kein Widerrufsrecht')->assertSee('Zahlungspflichtig bestellen');
+    preg_match('/name="seen" value="(\w+)"/', (string) $page->getContent(), $match);
 
-    $this->post(route('tickets.sale.order', $sale->uuid), ['t' => $wanted, 'total' => 3950, 'name' => 'Gerda Gast', 'email' => 'gerda@example.test'])
+    $this->post(route('tickets.sale.order', $sale->uuid), ['t' => $wanted, 'seen' => $match[1], 'name' => 'Gerda Gast', 'email' => 'gerda@example.test'])
         ->assertRedirect('https://pay.test/'.$this->provider->lastId());
 
     $order = $this->lastOrder();
@@ -74,14 +76,28 @@ it('never sends the money of a seller without an account to the site', function 
     $this->order($sale, [1]);
 })->throws(OrderRefused::class);
 
-it('takes the price from the server', function () {
+it('sells only what was on the screen, from whom, and for how much', function (Closure $change) {
     $sale = $this->sale();
+    $wanted = [$sale->types[0]->uuid => 1, $sale->types[1]->uuid => 1];
+    $seen = Quote::for($sale, $wanted)->seen();
+    // The page is open, and somebody works in the Control Panel.
+    $change->call($this, $sale);
 
-    $this->post(route('tickets.sale.order', $sale->uuid), ['t' => [$sale->types[0]->uuid => 1], 'total' => 1, 'name' => 'G', 'email' => 'g@example.test'])
-        ->assertRedirect()->assertSessionHas('tickets.problem', __('tickets::public.refused.price_changed'));
+    $this->post(route('tickets.sale.order', $sale->uuid), ['t' => $wanted, 'seen' => $seen, 'name' => 'G', 'email' => 'g@example.test'])
+        ->assertRedirect()->assertSessionHas('tickets.problem', __('tickets::public.refused.changed'));
 
-    expect(Order::query()->count())->toBe(0)->and($sale->fresh()->taken)->toBe(0);
-});
+    expect(Order::query()->count())->toBe(0)->and($sale->fresh()->taken)->toBe(0)
+        ->and(__('tickets::public.refused.changed'))->not->toContain('tickets::');
+})->with([
+    'a price' => [fn ($sale) => $sale->types[0]->update(['price_cent' => 1600])],
+    'two prices, and the same total' => [function ($sale) {
+        $sale->types[0]->update(['price_cent' => 950]);
+        $sale->types[1]->update(['price_cent' => 1500]);
+    }],
+    'the currency' => [fn () => config(['statamic-payments.currency' => 'CHF'])],
+    'the seller' => [fn ($sale) => $sale->update(['seller_id' => $this->seller(['name' => 'Anderer Chor'])->id])],
+    'the date' => [fn ($sale) => $sale->occurrence->reschedule($sale->occurrence->starts_at->addDay())],
+]);
 
 it('refuses what cannot be bought', function (array $change, array $wanted, string $reason) {
     $sale = $this->sale(['capacity' => 5, 'max_per_order' => 4], [
@@ -132,9 +148,10 @@ it('makes one order of a double click', function () {
 it('does not tell somebody that their own seats are gone', function () {
     $sale = $this->sale(['capacity' => 2]);
     $type = $sale->types[0]->uuid;
+    $seen = Quote::for($sale, [$type => 2])->seen();
     $browser = fn (string $letter) => $this->withCookie(config('session.cookie'), str_repeat($letter, 40));
     $buy = fn (string $letter) => $browser($letter)->post(route('tickets.sale.order', $sale->uuid), [
-        't' => [$type => 2], 'total' => 3000, 'name' => 'G', 'email' => 'g@example.test',
+        't' => [$type => 2], 'seen' => $seen, 'name' => 'G', 'email' => 'g@example.test',
     ]);
 
     // The last two seats, clicked twice.
@@ -200,8 +217,9 @@ it('keeps the open order when its payment cannot be closed', function () {
 it('gives the seats back when the payment cannot be started', function () {
     $sale = $this->sale();
     $this->provider->isDown = true;
+    $wanted = [$sale->types[0]->uuid => 2];
 
-    $this->post(route('tickets.sale.order', $sale->uuid), ['t' => [$sale->types[0]->uuid => 2], 'total' => 3000, 'name' => 'G', 'email' => 'g@example.test'])
+    $this->post(route('tickets.sale.order', $sale->uuid), ['t' => $wanted, 'seen' => Quote::for($sale, $wanted)->seen(), 'name' => 'G', 'email' => 'g@example.test'])
         ->assertRedirect()->assertSessionHas('tickets.problem', __('tickets::public.refused.checkout'));
 
     expect($sale->fresh()->taken)->toBe(0)->and($this->lastOrder()->status)->toBe(OrderStatus::Released);

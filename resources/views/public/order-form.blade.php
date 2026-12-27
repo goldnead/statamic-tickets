@@ -12,7 +12,7 @@
 
     <form method="post" action="{{ route('tickets.sale.order', ['ticketSale' => $sale->uuid]) }}">
         @csrf
-        <input type="hidden" name="total" value="{{ $quote->totalCent }}">
+        <input type="hidden" name="seen" value="{{ $quote->seen() }}">
         @foreach ($quote->query() as $uuid => $quantity)
             <input type="hidden" name="t[{{ $uuid }}]" value="{{ $quantity }}">
         @endforeach

@@ -61,9 +61,13 @@ class DoorController extends Controller
     public function undo(Request $request, string $ticketSale, string $version): JsonResponse
     {
         $sale = $this->find($ticketSale, $version);
-        $this->door->undo($this->ticket($sale, $request));
+        $ticket = $this->ticket($sale, $request);
 
-        return $this->answer($sale, ['result' => 'undone']);
+        // The check-in on the screen. Another phone may have taken it back
+        // since, and the guest has come in for real.
+        return $this->answer($sale, $ticket->checked_in_at?->getTimestamp() === $request->integer('since')
+            ? $this->door->undo($ticket)
+            : $this->door->now($ticket));
     }
 
     public function search(Request $request, string $ticketSale, string $version): JsonResponse

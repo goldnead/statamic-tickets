@@ -58,7 +58,7 @@ return [
         'quantity' => 'Something is wrong with the quantity.',
         'empty' => 'No ticket has been selected yet.',
         'too_many' => 'One order can hold :max tickets at most.',
-        'price_changed' => 'The price has just changed. Please check the order again.',
+        'changed' => 'Something about this order has just changed. Nothing was charged. Please check it again.',
         'still_open' => 'There is still an open order for this date that is being paid.',
         'already_paid' => 'The previous order for this date has already been paid.',
         'checkout' => 'The payment cannot be started right now. Nothing was charged. Please try again in a few minutes.',

@@ -59,7 +59,7 @@ return [
         'quantity' => 'Mit der Anzahl stimmt etwas nicht.',
         'empty' => 'Es ist noch keine Karte ausgewählt.',
         'too_many' => 'Je Bestellung sind höchstens :max Karten möglich.',
-        'price_changed' => 'Der Preis hat sich gerade geändert. Bitte die Bestellung noch einmal prüfen.',
+        'changed' => 'An dieser Bestellung hat sich gerade etwas geändert. Es wurde nichts abgebucht. Bitte noch einmal prüfen.',
         'still_open' => 'Es gibt noch eine offene Bestellung für diesen Termin, die gerade bezahlt wird.',
         'already_paid' => 'Die vorherige Bestellung für diesen Termin ist schon bezahlt.',
         'checkout' => 'Die Bezahlung lässt sich gerade nicht starten. Es wurde nichts abgebucht. Bitte in ein paar Minuten noch einmal versuchen.',

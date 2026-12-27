@@ -21,13 +21,22 @@ Run `php artisan migrate` after the update.
 - A ticket somebody has come in on stays valid when its money goes back, and its seat is not sold
   again. The order is marked "money returned, ticket already used". Taking the check-in back cancels
   the ticket.
+- The order form sends `seen` instead of `total`: a fingerprint of the seller, the date, the tickets, the
+  prices and the currency on the page. A published copy of `order-form.blade.php` needs that field.
 
 ### Fixed
 
+- When the seller, the date, the currency or the price of a single ticket changed while somebody had the
+  order form open, they ordered something else than the page said. They are asked to look again now.
+- A second phone at the door that still showed an old check-in could take back a newer one, and the ticket
+  let somebody in twice. Only the check-in on the screen is taken back now.
+- **Send tickets again** could write an old address back into an order that had been corrected or erased
+  while the form was open. Nothing is sent now, and you are asked to look again.
 - When somebody came in on the ticket that was chosen in the refund dialog before the dialog was sent, the
   other tickets of the order were refunded instead. Nothing is refunded now, and you are asked to choose
   again. The dialog lists the ticket of an order with a single one as well.
-- **Send tickets again** also sent the code of a ticket whose refund was under way.
+- **Send tickets again** also sent the code of a ticket whose refund was under way. The page of the order
+  showed it as well for up to a minute, when the refund was started on the payments screen.
 - PostgreSQL: every failed payment on the site that was not for tickets ended in a database error.
 - When the server broke off right after a payment for an order whose reservation had ended, the buyer
   got neither tickets nor money back, and nobody was told. The next run of `tickets:release` hands the

@@ -186,7 +186,7 @@ function row(ticket) {
         button.disabled = true;
 
         try {
-            const json = await post(ticket.checked_in ? urls.undo : urls.admit, { ticket: ticket.id });
+            const json = await post(ticket.checked_in ? urls.undo : urls.admit, { ticket: ticket.id, since: ticket.since });
 
             if (json.result !== 'undone') {
                 describe(json);

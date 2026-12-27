@@ -294,7 +294,7 @@ class Refunds
      * transaction the payment is held until its end: nothing slips in before
      * the ticket is used.
      */
-    public function closeDoor(int $paymentId): void
+    public function closeDoor(?int $paymentId): void
     {
         DB::transaction(function () use ($paymentId): void {
             $payment = $this->hold($paymentId);
@@ -342,6 +342,9 @@ class Refunds
     /**
      * The wrong tap at the door is taken back. A used ticket outlives its
      * refund, but this one was never used, so it goes the way of its money.
+     *
+     * Only the tap that was there when the ticket was loaded. If another phone
+     * was quicker, the guest may have come in since.
      */
     public function undone(Ticket $ticket): void
     {
@@ -349,8 +352,13 @@ class Refunds
             $payment = $this->hold($ticket->order->payment_id);
             $this->seats->hold($ticket->sale_id);
             $order = Order::query()->whereKey($ticket->order_id)->lockForUpdate()->firstOrFail();
-            Ticket::query()->whereKey($ticket->id)->update(['checked_in_at' => null]);
             $now = Ticket::query()->whereKey($ticket->id)->lockForUpdate()->firstOrFail();
+
+            if ($now->checked_in_at === null || $now->checked_in_at->getTimestamp() !== $ticket->checked_in_at?->getTimestamp()) {
+                return;
+            }
+
+            Ticket::query()->whereKey($ticket->id)->update(['checked_in_at' => null]);
 
             if ($now->cancel_reason === null || $payment === null) {
                 return;
