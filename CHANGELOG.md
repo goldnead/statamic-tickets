@@ -58,7 +58,9 @@ Run `php artisan migrate` after the update.
 - The revenue of a sale still counted used tickets whose money had gone back. It is what the seller still
   has for the tickets now, also after the bank took back only a part.
 - When the refund of a used ticket came to nothing at the provider, nobody was told. The order is marked
-  "refund failed" now, like for any other ticket.
+  "refund failed" now, like for any other ticket, also when the server breaks off while it is noted.
+- A refund of the second of two payments whose answer was lost is looked up at the provider every hour,
+  like any other.
 - **Refund everybody** said nothing about orders with an earlier refund still under way, whose other
   tickets were not refunded. It says how many have to wait.
 - `tickets:forget` keeps the name of a buyer while a refund is under way.

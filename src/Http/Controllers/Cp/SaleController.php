@@ -186,7 +186,7 @@ class SaleController extends Controller
         // One refund after the other. An order with one under way keeps its
         // button until somebody presses it again.
         [$waiting, $orders] = $this->refundable($sale)->orderBy('id')->get()
-            ->partition(fn (Order $order) => $refunds->isUnderWay($order));
+            ->partition(fn (Order $order) => $refunds->hasToWait($order));
         $orders->each(fn (Order $order) => RefundOrder::dispatch($order->id));
 
         return back()->with('success', implode(' ', array_filter([

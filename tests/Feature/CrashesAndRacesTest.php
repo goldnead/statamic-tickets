@@ -11,12 +11,15 @@ use Goldnead\Tickets\Enums\OrderStatus;
 use Goldnead\Tickets\Enums\TicketStatus;
 use Goldnead\Tickets\Exceptions\OrderRefused;
 use Goldnead\Tickets\Exceptions\RefundFailed;
+use Goldnead\Tickets\Jobs\SendNotice;
 use Goldnead\Tickets\Mail\Notice;
 use Goldnead\Tickets\Mail\TicketsMail;
 use Goldnead\Tickets\Models\Order;
 use Goldnead\Tickets\Models\Ticket;
 use Goldnead\Tickets\Refunds;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\Events\TransactionCommitted;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Mail;
@@ -37,6 +40,26 @@ function rightAfterTheNextCommit(Closure $do): void
             $isFirst = false;
             $do();
         }
+    });
+}
+
+/** The process ends as soon as the next change to a ticket is written for good. */
+function breakOffAfterTheTickets(): void
+{
+    $level = DB::transactionLevel();
+    $isWritten = $isOver = false;
+    $breakOff = function () use ($level, &$isWritten, &$isOver): void {
+        if ($isWritten && ! $isOver && DB::transactionLevel() === $level) {
+            $isOver = true;
+
+            throw new RuntimeException('Killed.');
+        }
+    };
+
+    Event::listen(TransactionCommitted::class, $breakOff);
+    Event::listen(QueryExecuted::class, function (QueryExecuted $query) use (&$isWritten, $breakOff): void {
+        $isWritten = $isWritten || preg_match('/^update .event_tickets/', $query->sql) === 1;
+        $breakOff();
     });
 }
 
@@ -353,6 +376,32 @@ it('says so when the refund of a used ticket comes to nothing, and forgets nobod
     expect($order->fresh()->problem)->toBe('refund_failed')->and($ticket->fresh()->admits())->toBeTrue();
 });
 
+it('still says that a refund failed when the server breaks off over it', function (bool $isLater) {
+    // Sending catches everything, and this must get through.
+    Bus::fake([SendNotice::class]);
+    $order = $this->paidOrder($this->sale(), [1]);
+
+    if ($isLater) {
+        $this->provider->refundsLater = true;
+        app(Refunds::class)->cancel($order);
+        $this->provider->settleRefund(failed: true);
+        $this->travel(20)->minutes();
+        $this->artisan('tickets:refunds')->assertSuccessful();
+        breakOffAfterTheTickets();
+        $refund = fn () => app(Refunds::class)->reopen();
+    } else {
+        $this->provider->refundFails = 'rejected';
+        $this->provider->meanwhile = breakOffAfterTheTickets(...);
+        $refund = fn () => app(Refunds::class)->cancel($order);
+    }
+
+    expect($refund)->toThrow(RuntimeException::class, 'Killed.');
+    $this->travel(20)->minutes();
+    $this->artisan('tickets:release')->assertSuccessful();
+
+    expect($order->fresh()->problem)->toBe('refund_failed')->and($order->tickets[0]->fresh()->admits())->toBeTrue();
+})->with(['said at once' => [false], 'said days later' => [true]]);
+
 it('keeps a lost refund with the ticket it was for, whenever the notice comes', function () {
     $sale = $this->sale();
     $order = $this->paidOrder($sale, [2]);
@@ -539,6 +588,7 @@ it('says so when the refund of the second of two payments comes back', function 
     // Another payment, for the same order.
     $this->order($sale, [1], 'browser-2');
     $second = $this->lastOrder()->payment();
+    $this->lastOrder()->update(['payment_id' => null]);
     $second->forceFill(['status' => Payment::STATUS_PAID, 'paid_at' => now(), 'fulfilled_at' => now(), 'meta' => ['ticket_order' => $order->uuid]])->save();
     event(new PaymentPaid($second));
     expect($order->fresh()->problem)->toBe('paid_twice');
@@ -550,11 +600,14 @@ it('says so when the refund of the second of two payments comes back', function 
     expect($order->fresh()->problem)->toBe('paid_twice')->and($order->validTickets()->count())->toBe(1);
 
     // Another try is on its way. If that comes to nothing, only the mark says so.
-    DB::table('payment_refund_requests')->insert(['payment_id' => $second->id, 'token' => (string) Str::uuid(), 'reference' => 're_again',
-        'lines' => '[]', 'amount_cent' => 1500, 'created_at' => now()]);
+    DB::table('payment_refund_requests')->insert(['payment_id' => $second->id, 'token' => (string) Str::uuid(),
+        'lines' => '[]', 'amount_cent' => 1500, 'created_at' => now()->subMinutes(20)]);
     expect(app(Refunds::class)->done($order->fresh(), $order->fresh()->state()))->toBeFalse()
         ->and($order->fresh()->problem)->toBe('paid_twice');
-    DB::table('payment_refund_requests')->delete();
+
+    // It never got there, and nobody has to find that out by hand.
+    $this->artisan('tickets:refunds')->assertSuccessful();
+    expect(DB::table('payment_refund_requests')->count())->toBe(0);
 
     app(Chargebacks::class)->record($second->fresh(), 'chb_1', 1500);
     expect($order->fresh()->problem)->toBeNull()->and($order->validTickets()->count())->toBe(1);

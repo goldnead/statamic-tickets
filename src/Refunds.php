@@ -85,7 +85,7 @@ class Refunds
             // One at a time, however old the other one is. Payments does not
             // take a second one either, and this way every ticket that is
             // marked belongs to the same refund.
-            if ($this->isUnderWay($order) || $this->isAsked($payment)) {
+            if ($this->hasToWait($order)) {
                 throw new RefundFailed(__('tickets::cp.refund.'.($this->isUnderWay($order) ? 'under_way' : 'unclear')));
             }
 
@@ -136,15 +136,11 @@ class Refunds
             $unclear = $token !== null && DB::table('payment_refund_requests')->where('token', $token)->exists();
             // Without one it has not. If payments refused because of another
             // refund, that one is still open and nobody has to look.
-            $isOther = ! $unclear && $this->takeMarksOff($tickets, $payment);
+            $isOther = ! $unclear && $this->takeMarksOff($order, $tickets, $payment);
 
             Log::error('statamic-tickets: a refund did not go through.', [
                 'order' => $order->uuid, 'payment' => $order->payment_id, 'unclear' => $unclear, 'exception' => $e->getMessage(),
             ]);
-
-            if (! $unclear && ! $isOther) {
-                $order->flag('refund_failed');
-            }
 
             throw match (true) {
                 $unclear => new RefundFailed(__('tickets::cp.refund.unclear'), previous: $e),
@@ -189,14 +185,19 @@ class Refunds
 
     /**
      * These tickets were chosen for a refund that never got to the provider.
+     * With their marks goes the only trace of it, so the order says so at once.
      *
      * @param  Collection<int, Ticket>  $tickets  As they were before they were marked.
-     * @return bool Whether another refund of the same payment is open. Marks from before belong to that one and stay.
+     * @return bool Whether another refund of the same payment is open. Marks from before belong to that one and stay, and nobody has to look.
      */
-    private function takeMarksOff(Collection $tickets, ?Payment $payment): bool
+    private function takeMarksOff(Order $order, Collection $tickets, ?Payment $payment): bool
     {
-        return DB::transaction(function () use ($tickets, $payment): bool {
+        return DB::transaction(function () use ($order, $tickets, $payment): bool {
             $isOther = $this->isAsked($this->hold($payment?->id));
+
+            if (! $isOther) {
+                $order->flag('refund_failed');
+            }
 
             foreach ($tickets as $ticket) {
                 Ticket::query()->whereKey($ticket->id)->where('status', TicketStatus::Valid->value)
@@ -218,6 +219,12 @@ class Refunds
 
         return ($payment !== null && app(RefundRequests::class)->pending($payment))
             || $order->tickets()->where('refund_requested_at', '>=', Order::now()->subMinutes(self::PATIENCE))->exists();
+    }
+
+    /** Whether an earlier refund of this order keeps the next one waiting. */
+    public function hasToWait(Order $order): bool
+    {
+        return $this->isUnderWay($order) || $this->isAsked($order->payment());
     }
 
     /** Whether payments has a request open, however old. While it has, the money may be gone. */
@@ -660,7 +667,8 @@ class Refunds
         $payments = Payment::query()->withoutGlobalScopes()->where('refunded_cent', '>', 0)
             ->orWhereIn('id', DB::table('payment_chargebacks')->select('payment_id'));
 
-        Order::query()->where('sale_id', $sale->id)->whereIn('payment_id', $payments->select('id'))
+        Order::query()->where('sale_id', $sale->id)
+            ->where(fn ($query) => $query->whereIn('payment_id', $payments->select('id'))->orWhere('settled_cent', '>', 0))
             ->whereHas('tickets', fn (Builder $query) => $this->paidFor($query))
             ->eachById(function (Order $order) use (&$cent): void {
                 $payment = $order->payment();
@@ -762,10 +770,20 @@ class Refunds
         $reopened = 0;
 
         Order::query()->whereHas('tickets', $isOld)->eachById(function (Order $order) use ($isOld, &$reopened): void {
-            if (! $this->isAsked($order->payment()) && $order->tickets()->where($isOld)->update(['refund_requested_at' => null]) > 0) {
+            // Together, or a server that breaks off in between takes the only
+            // trace of it along.
+            $reopened += (int) DB::transaction(function () use ($order, $isOld): bool {
+                $payment = $this->hold($order->payment_id);
+                Order::query()->whereKey($order->id)->lockForUpdate()->first();
+
+                if ($this->isAsked($payment) || $order->tickets()->where($isOld)->update(['refund_requested_at' => null]) === 0) {
+                    return false;
+                }
+
                 $this->report($order, 'refund_failed');
-                $reopened++;
-            }
+
+                return true;
+            }, 3);
         });
 
         return $reopened;
@@ -821,7 +839,8 @@ class Refunds
     {
         $asked = 0;
         $open = DB::table('payment_refund_requests')->where('created_at', '<', now()->subMinutes(self::PATIENCE))
-            ->whereIn('payment_id', Order::query()->whereNotNull('payment_id')->select('payment_id'))->get();
+            ->where(fn ($query) => $query->whereIn('payment_id', Order::query()->whereNotNull('payment_id')->select('payment_id'))
+                ->orWhereIn('payment_id', DB::table('ticket_extra_payments')->select('payment_id')))->get();
 
         foreach ($open as $request) {
             try {

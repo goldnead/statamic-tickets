@@ -149,13 +149,16 @@ it('refunds everybody, but only when the date is called off', function () {
     expect($this->provider->refunds)->toHaveCount(2);
 });
 
-it('says which orders have to wait when everybody is refunded', function () {
+it('says which orders have to wait when everybody is refunded', function (?string $refundFails) {
     $this->signIn();
     $sale = $this->sale();
     $order = $this->paidOrder($sale, [2], 'browser-1');
     $this->paidOrder($sale, [1], 'browser-2');
     $this->provider->refundsLater = true;
-    app(Refunds::class)->cancel($order, [$order->tickets[0]->id]);
+    $this->provider->refundFails = $refundFails;
+    rescue(fn () => app(Refunds::class)->cancel($order, [$order->tickets[0]->id]), report: false);
+    $this->provider->refundFails = null;
+    $this->travel(20)->minutes();
     $sale->occurrence->cancel();
     $refund = fn () => $this->post(cp_route('tickets.refund', ['ticketSale' => $sale->id]));
 
@@ -168,7 +171,7 @@ it('says which orders have to wait when everybody is refunded', function () {
     app(PaymentRefunds::class)->fromProvider($order->payment(), $this->provider->refunds[0]);
     $refund()->assertSessionHas('success', trans_choice('tickets::cp.refunds_started', 1));
     expect($this->provider->refunds)->toHaveCount(3);
-});
+})->with(['the provider has it' => [null], 'its answer was lost' => ['lost']]);
 
 it('counts what the bank has left for a used ticket as revenue', function (int $cent, string $revenue) {
     $this->signIn();
