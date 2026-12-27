@@ -101,6 +101,14 @@ final class Story
     private function cancel(): string
     {
         $ids = $this->order->tickets()->where('status', TicketStatus::Valid->value)->pluck('id')->filter(fn () => $this->chance(50))->values()->all();
+
+        if ($this->chance(15) && ! app(Refunds::class)->hasToWait($this->order->refresh())) {
+            // The tickets are marked, and the server breaks off before payments hears of it.
+            $this->order->validTickets()->whereKey($ids)->whereNull('checked_in_at')->update(['refund_requested_at' => Order::now()]);
+
+            return 'cancel '.implode('+', $ids).': broke off';
+        }
+
         $this->provider->refundFails = $this->pick([null, null, null, 'rejected', 'timeout', 'lost', 'down']);
         $this->provider->refundsLater = $this->chance(50);
         $how = ($this->provider->refundFails ?? 'answered').($this->provider->refundsLater ? ', later' : '');

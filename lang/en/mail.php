@@ -39,7 +39,7 @@ return [
     ],
     'refund_failed_seller' => [
         'subject' => 'Refund failed: order :number for :event',
-        'body' => 'the refund of order :number by :name did not go through. No money has moved, and the tickets for :event on :when are valid again. Please refund it once more in the Control Panel. The payment provider knows why it failed.',
+        'body' => 'a refund of order :number by :name did not go through. It was for: :tickets. No money has moved for that, so the admission to :event on :when is good again. Please refund it once more in the Control Panel, as soon as no other refund of this order is under way. The payment provider knows why it failed.',
     ],
     'refund_came_back_seller' => [
         'subject' => 'Refund came back: order :number for :event',

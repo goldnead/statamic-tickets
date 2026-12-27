@@ -779,12 +779,16 @@ class Refunds
                 Order::query()->whereKey($order->id)->lockForUpdate()->first();
                 // By now another refund may be open, for other tickets.
                 $onTheirWay = $payment === null ? [] : $this->onTheirWay($order, $payment);
+                $tickets = $order->tickets()->where($isOld)->whereKeyNot($onTheirWay)->with('type')->lockForUpdate()->get();
 
-                if ($order->tickets()->where($isOld)->whereKeyNot($onTheirWay)->update(['refund_requested_at' => null]) === 0) {
+                if ($tickets->isEmpty()) {
                     return false;
                 }
 
-                $this->report($order, 'refund_failed');
+                Ticket::query()->whereKey($tickets->modelKeys())->update(['refund_requested_at' => null]);
+                $this->report($order, 'refund_failed', [
+                    'tickets' => $tickets->map(fn (Ticket $ticket) => $ticket->type->name.' '.$ticket->shortCode())->join(', '),
+                ]);
 
                 return true;
             }, 3);
@@ -818,9 +822,11 @@ class Refunds
                     return;
                 }
 
-                $order->validTickets()->whereKey($this->onTheirWay($order, $payment))
-                    ->whereNull('refund_requested_at')->whereNull('cancel_reason')
-                    ->update(['refund_requested_at' => Order::now()]);
+                $tickets = $order->validTickets()->whereKey($this->onTheirWay($order, $payment))->whereNull('cancel_reason')->get();
+                // The same moment for all of them. By that the free ones that
+                // were chosen with the first are known, see ticketsFor().
+                Ticket::query()->whereKey($tickets->whereNull('refund_requested_at')->modelKeys())
+                    ->update(['refund_requested_at' => $tickets->max('refund_requested_at') ?? Order::now()]);
             }, 3);
         }
     }
@@ -906,11 +912,15 @@ class Refunds
         }
     }
 
-    /** Shown in the Control Panel until somebody has dealt with it, and sent to the seller. */
-    private function report(Order $order, string $problem): void
+    /**
+     * Shown in the Control Panel until somebody has dealt with it, and sent to the seller.
+     *
+     * @param  array<string, scalar>  $data
+     */
+    private function report(Order $order, string $problem, array $data = []): void
     {
         $order->flag($problem);
-        SendNotice::tell($order->id, $problem.'_seller', $order->sale->seller->email);
+        SendNotice::tell($order->id, $problem.'_seller', $order->sale->seller->email, $data);
     }
 
     /**

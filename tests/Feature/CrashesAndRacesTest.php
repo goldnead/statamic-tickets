@@ -247,6 +247,7 @@ it('closes the door for a second kind of ticket while the first one is marked', 
 });
 
 it('opens the door again for a ticket whose refund never got out, while another one is under way', function (array $quantities, Closure $refund) {
+    Mail::fake();
     $order = $this->paidOrder($this->sale(), $quantities);
     [$lost, $other] = $order->tickets->all();
     $this->provider->refundFails = 'timeout';
@@ -261,6 +262,11 @@ it('opens the door again for a ticket whose refund never got out, while another 
     expect($lost->fresh()->admits())->toBeTrue()
         ->and($other->fresh()->admits())->toBeFalse()
         ->and($order->fresh()->problem)->toBe('refund_failed');
+    // The seller hears which one it was.
+    Mail::assertSent(Notice::class, function (Notice $mail) use ($lost, $other): bool {
+        return $mail->kind === 'refund_failed_seller'
+            && str_contains($mail->render(), $lost->shortCode()) && ! str_contains($mail->render(), $other->shortCode());
+    });
 
     // However long that takes, it is about the other one.
     $this->travel(1)->days();
@@ -274,6 +280,26 @@ it('opens the door again for a ticket whose refund never got out, while another 
     'another kind' => [[1, 1], fn (Order $order, Ticket $other) => app(Refunds::class)->cancel($order, [$other->id])],
     'on the payments screen' => [[1, 1], fn (Order $order, Ticket $other) => refundOneOnThePaymentsScreen($order, $other->price_cent)],
 ]);
+
+it('lets a free ticket go with the one it was chosen with, whether the scheduler has run or not', function (bool $hasRun) {
+    $order = $this->paidOrder($this->sale([], [['name' => 'Normalpreis', 'price_cent' => 1500], ['name' => 'Kind', 'price_cent' => 0]]), [2, 1]);
+    [$first, , $free] = $order->tickets->all();
+    // The server breaks off between the marks and the refund, and somebody refunds both on the other screen.
+    $order->tickets()->whereKey([$first->id, $free->id])->update(['refund_requested_at' => Order::now()]);
+    $this->travel(5)->minutes();
+    $this->provider->refundsLater = true;
+    refundOneOnThePaymentsScreen($order, quantity: 2);
+
+    foreach ($hasRun ? [1, 20] : [] as $minutes) {
+        $this->travel($minutes)->minutes();
+        $this->artisan('tickets:release')->assertSuccessful();
+    }
+
+    $this->provider->settleRefund();
+    app(PaymentRefunds::class)->fromProvider($order->payment(), $this->provider->refunds[0]);
+
+    expect($order->validTickets()->count())->toBe(0)->and($order->fresh()->problem)->toBeNull();
+})->with([false, true]);
 
 it('does not cancel another ticket for a refund that was lost and found', function () {
     $sale = $this->sale();
