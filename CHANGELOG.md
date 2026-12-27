@@ -20,6 +20,8 @@ If you have published the views or the translations, these have changed:
 - `mail.php`: `moved`, `called_off`, `overbooked`, `overbooked_seller`, `refund_failed_seller` and
   `refund_came_back_seller`. The old texts promise things that are not true for everybody.
 - `public.php`: `status.released`. The old text says that nothing was charged.
+- `cp.php`: `action.settle_confirm`, `refund.refused` and `refunded`. The first one matters most: **Mark as
+  done** can note money as paid now, and only the new text says which order and how much.
 
 ### Changed
 

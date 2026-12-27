@@ -291,13 +291,13 @@ it('answers with what became of the date and of the refund', function () {
     $sale = $this->sale();
     $order = $this->paidOrder($sale, [2]);
     $this->provider->refundsLater = true;
-    app(Refunds::class)->cancel($order, [$order->tickets[0]->id]);
     $sale->occurrence->cancel();
+    // Just now, and the scheduler has not seen it yet.
+    refundOneOnThePaymentsScreen($order);
 
     $answer = (new PersonalData)->collect(User::make()->email('gast@example.test'))['orders'][0];
     expect($answer['event_status'])->toBe('cancelled')
-        ->and($answer['tickets'][0]['refund_requested_at'])->not->toBeNull()
-        ->and($answer['tickets'][1]['refund_requested_at'])->toBeNull();
+        ->and(array_filter(array_column($answer['tickets'], 'refund_requested_at')))->toHaveCount(1);
 });
 
 it('answers for one person and forgets one person', function () {
