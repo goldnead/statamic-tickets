@@ -449,16 +449,19 @@ class Refunds
                     return false;
                 }
 
-                // Nobody has a ticket of an overbooked order. When all that is
-                // left of its money came back, there is nothing more to send.
-                if ($order->status === OrderStatus::Overbooked && $this->left($payment) <= (int) DB::table('payment_refunds')
-                    ->where('payment_id', $payment->getKey())->whereNotNull('reversed_at')->sum('amount_cent')) {
-                    $this->isRepaid($order);
+                $owed = $paid = max(0, $this->owed($order, $payment));
+
+                // Of an overbooked order all of the money is owed, but this mark
+                // was about what came back. The rest has never been sent.
+                if ($order->status === OrderStatus::Overbooked) {
+                    $cameBack = (int) DB::table('payment_refunds')->where('payment_id', $payment->getKey())->whereNotNull('reversed_at')->sum('amount_cent');
+                    $paid = min($owed, max(0, $cameBack - $order->settled_cent));
+                    $paid === $owed && $this->isRepaid($order);
                 }
 
                 // Paid some other way. Not "refunded": the next refund of the
                 // payment is for another ticket and must not find this one.
-                Order::query()->whereKey($order->id)->increment('settled_cent', max(0, $this->owed($order, $payment)));
+                Order::query()->whereKey($order->id)->increment('settled_cent', $paid);
                 $order->tickets()->where('cancel_reason', self::CAME_BACK)->update(['cancel_reason' => 'cancelled']);
             }
 

@@ -306,6 +306,16 @@ it('keeps the account as long as money is on its way, however long ago the date 
         $sale->occurrence->update(['starts_at' => now()->addDay()]);
         $this->lastOrder()->tickets()->update(['refund_requested_at' => now()]);
     }],
+    // The tickets do not say so, because the guests were there.
+    'a refund of used tickets that is not through' => [function (Sale $sale) {
+        ($this->mollieSays)('paid');
+        $sale->occurrence->update(['starts_at' => now()->addDay()]);
+        $this->lastOrder()->tickets()->update(['checked_in_at' => now()]);
+        DB::table('payment_refund_requests')->insert([
+            'payment_id' => $this->lastOrder()->payment_id, 'token' => '00000000-0000-4000-8000-000000000001', 'reference' => 're_1',
+            'amount_cent' => 1500, 'lines' => '[]', 'created_at' => now(),
+        ]);
+    }],
     'a bank transfer after the seats were let go' => [function (Sale $sale) {
         $sale->occurrence->update(['starts_at' => now()->addDay()]);
         app(BoxOffice::class)->release($this->lastOrder());

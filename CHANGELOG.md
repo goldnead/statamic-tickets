@@ -51,6 +51,8 @@ Run `php artisan migrate` after the update.
   after it was marked as done.
 - After a refund that came back, a chargeback left "refund came back" on the order, although the bank had
   taken the money. Whoever paid by hand then paid twice.
+- A connected Mollie account can no longer be disconnected while a refund of it is under way, whatever
+  became of the tickets.
 - When an order was paid and refunded before it heard of either, its seats stayed reserved for a day.
 - Taking a check-in back in the same moment as a chargeback could end in a database error.
 - The revenue of a sale still counted used tickets whose money had gone back.

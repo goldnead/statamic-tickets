@@ -321,7 +321,7 @@ it('still owes the rest of an overbooked order when only a part came back', func
     app(Refunds::class)->done($order, $order->fresh()->state());
 
     // 15 € were paid by hand. The other 15 € have never been sent.
-    expect($order->fresh()->status)->toBe(OrderStatus::Overbooked);
+    expect($order->fresh()->status)->toBe(OrderStatus::Overbooked)->and($order->fresh()->settled_cent)->toBe(1500);
 });
 
 it('remembers a goodwill refund that came back until somebody has dealt with it', function () {

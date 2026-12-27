@@ -282,6 +282,8 @@ class MollieConnect
             // A bank transfer stays open for 12 (+2) days, long after its seats
             // are back on sale: https://docs.mollie.com/docs/bank-transfer
             ->where(fn ($query) => $query->whereIn('status', [Payment::STATUS_INITIATED, Payment::STATUS_OPEN])->where('created_at', '>', now()->subDays(30)))
+            // On its way back, whatever became of the tickets.
+            ->orWhereIn('id', DB::table('payment_refund_requests')->select('payment_id'))
             // Paid, but the tickets did not go out. Mollie calls again.
             ->orWhere(fn ($query) => $query->where('status', Payment::STATUS_PAID)
                 ->whereNull('fulfilled_at')->whereNull('charged_back_at')->whereColumn('refunded_cent', '<', 'amount_cent')))

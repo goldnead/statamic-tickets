@@ -189,7 +189,8 @@ ticket already used". If the check-in was a wrong tap, taking it back cancels th
 
 If a refund comes back after days (a closed account, for example), the tickets stay cancelled, because
 their seats may be sold. The order says "refund came back" and the seller gets an e-mail. Refund the
-same kind of ticket once more on the payments screen, or pay by bank transfer and mark it as done.
+same kind of ticket once more on the payments screen, or pay by bank transfer and mark it as done. Not
+both: the payments screen does not know what was paid by hand and still offers the refund.
 
 A red mark such as "refund failed" or "paid twice" stays on an order until the next refund works or
 somebody picks **Mark as done**.
