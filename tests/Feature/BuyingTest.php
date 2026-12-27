@@ -1,5 +1,6 @@
 <?php
 
+use Goldnead\BrandContext\Sending\BrandMailer;
 use Goldnead\StatamicPayments\Events\PaymentPaid;
 use Goldnead\StatamicPayments\Models\Payment;
 use Goldnead\StatamicPayments\Support\Catalogue;
@@ -8,6 +9,7 @@ use Goldnead\StatamicPayments\Support\Money;
 use Goldnead\Tickets\Enums\OrderStatus;
 use Goldnead\Tickets\Enums\TicketStatus;
 use Goldnead\Tickets\Exceptions\OrderRefused;
+use Goldnead\Tickets\Jobs\SendTickets;
 use Goldnead\Tickets\Mail\Notice;
 use Goldnead\Tickets\Mail\TicketsMail;
 use Goldnead\Tickets\Models\Order;
@@ -355,6 +357,21 @@ it('keeps the sale when the e-mail cannot be sent', function () {
     $order = $this->paidOrder($sale, [1]);
 
     expect($order->status)->toBe(OrderStatus::Paid)->and($order->mailed_at)->toBeNull();
+});
+
+it('does not take the tickets as sent to an address that was corrected meanwhile', function () {
+    $order = $this->paidOrder($this->sale(), [1]);
+    $order->forceFill(['mailed_at' => null])->save();
+    $this->mock(BrandMailer::class)->shouldReceive('send')->once()->andReturnUsing(function () use ($order): bool {
+        // The mail server takes its time.
+        $order->update(['email' => 'right@example.test']);
+
+        return true;
+    });
+
+    dispatch_sync(new SendTickets($order->id));
+
+    expect($order->fresh()->only('email', 'mailed_at'))->toBe(['email' => 'right@example.test', 'mailed_at' => null]);
 });
 
 it('sells a ticket at no other till of the site', function () {

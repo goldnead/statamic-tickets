@@ -9,6 +9,7 @@ use Illuminate\Mail\Mailable;
 use Illuminate\Mail\Mailables\Address;
 use Illuminate\Mail\Mailables\Content;
 use Illuminate\Mail\Mailables\Envelope;
+use Illuminate\Support\Str;
 
 /**
  * Every other message about an order: moved, called off, refunded, overbooked.
@@ -42,7 +43,8 @@ class Notice extends Mailable
             'seller' => $this->order->sale->seller,
             'name' => $this->isForSeller() ? $this->order->sale->seller->name : $this->order->name,
             'isForSeller' => $this->isForSeller(),
-            'text' => trans_choice("tickets::mail.{$this->kind}.body", (int) ($this->data['count'] ?? 1), $this->words()),
+            // Squished, because a sentence can be left out.
+            'text' => Str::squish(trans_choice("tickets::mail.{$this->kind}.body", (int) ($this->data['count'] ?? 1), $this->words())),
         ]);
     }
 
@@ -70,6 +72,8 @@ class Notice extends Mailable
             'total' => isset($words['owed_cent']) ? Money::display((int) $words['owed_cent'], $this->order->currency) : $this->order->total(),
             'seller' => $sale->seller->name,
             'valid' => __('tickets::mail.moved.'.(($words['all_valid'] ?? true) ? 'valid' : 'some_valid')),
+            // None when the refund was for no ticket, or for an order that never got any.
+            'cancelled' => ($words['tickets'] ?? '') === '' ? '' : __('tickets::mail.refund_came_back_seller.cancelled', ['tickets' => $words['tickets']]),
         ];
     }
 }

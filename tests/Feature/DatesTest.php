@@ -1,9 +1,11 @@
 <?php
 
 use Goldnead\StatamicPayments\Models\Payment;
+use Goldnead\Tickets\Actions\ResendTickets;
 use Goldnead\Tickets\Enums\OrderStatus;
 use Goldnead\Tickets\Integrations\PersonalData;
 use Goldnead\Tickets\Jobs\SendNotice;
+use Goldnead\Tickets\Jobs\SendTickets;
 use Goldnead\Tickets\Mail\Notice;
 use Goldnead\Tickets\Models\Order;
 use Goldnead\Tickets\Models\Sale;
@@ -43,6 +45,24 @@ it('tells somebody whose payment arrives after the date was called off', functio
     Mail::assertSent(Notice::class, fn (Notice $mail) => $mail->kind === 'called_off');
 });
 
+it('sends no entry codes for a date that has been called off', function () {
+    $this->signIn();
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [1]);
+    $order->forceFill(['mailed_at' => null])->save();
+    $isMissing = fn (): bool => $this->getJson(cp_route('tickets.show', ['ticketSale' => $sale->id]))->assertOk()->json('data.0.not_mailed');
+    $isOffered = fn (): bool => app(ResendTickets::class)->visibleTo($order->fresh());
+    expect($isMissing())->toBeTrue()->and($isOffered())->toBeTrue();
+
+    // The e-mail with the tickets is still waiting, and nobody has been refunded yet.
+    $sale->occurrence->cancel();
+    Mail::fake();
+    dispatch_sync(new SendTickets($order->id));
+
+    Mail::assertNothingSent();
+    expect($isMissing())->toBeFalse()->and($isOffered())->toBeFalse();
+});
+
 it('tells everybody when the date moves, with the old time and the new one', function () {
     Mail::fake();
     $sale = $this->sale();
@@ -60,7 +80,7 @@ it('tells everybody when the date moves, with the old time and the new one', fun
 
 it('does not call tickets valid that are not any more when the e-mail about a new time goes out late', function (Closure $meanwhile) {
     $order = $this->paidOrder($this->sale(), [1]);
-    $notice = new SendNotice($order->id, 'moved', null, ['previous' => now()->toIso8601String()]);
+    $notice = new SendNotice($order->id, 'moved', ['previous' => now()->toIso8601String()]);
     Mail::fake();
     dispatch_sync(clone $notice);
     Mail::assertSent(Notice::class, 1);

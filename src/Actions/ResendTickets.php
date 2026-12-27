@@ -24,7 +24,7 @@ class ResendTickets extends Action
 
     public function visibleTo($item)
     {
-        return $item instanceof Order && $item->email !== null
+        return $item instanceof Order && $item->email !== null && ! $item->sale->occurrence->isCancelled()
             && $item->tickets->contains(fn (Ticket $ticket) => $ticket->isGood());
     }
 
@@ -70,7 +70,7 @@ class ResendTickets extends Action
         return trans_choice('tickets::cp.action.resent', $items->count());
     }
 
-    /** @return bool False when the order has another address now, or none, or no ticket that is good. */
+    /** @return bool False when the order has another address now, or none, or no ticket that is good, or when its date is called off. */
     private function send(Order $order, ?string $email, ?string $seen): bool
     {
         app(Refunds::class)->closeDoor($order->payment_id);
@@ -78,7 +78,8 @@ class ResendTickets extends Action
         return DB::transaction(function () use ($order, $email, $seen): bool {
             $order = Order::query()->whereKey($order->id)->lockForUpdate()->firstOrFail();
 
-            if ($order->email === null || ($email !== null && $order->email !== $seen) || $order->goodTickets()->isEmpty()) {
+            if ($order->email === null || ($email !== null && $order->email !== $seen)
+                || $order->sale->occurrence->isCancelled() || $order->goodTickets()->isEmpty()) {
                 return false;
             }
 

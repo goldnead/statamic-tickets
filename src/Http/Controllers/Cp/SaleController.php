@@ -306,7 +306,8 @@ class SaleController extends Controller
             'status' => $label,
             'color' => $color,
             'problem' => app(Refunds::class)->problem($order),
-            'not_mailed' => $order->status === OrderStatus::Paid && $order->mailed_at === null && $order->email !== null && $valid->isNotEmpty(),
+            'not_mailed' => $order->status === OrderStatus::Paid && $order->mailed_at === null && $order->email !== null && $valid->isNotEmpty()
+                && ! $order->sale->occurrence->isCancelled(),
             'url' => $order->url(),
         ];
     }

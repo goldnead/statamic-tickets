@@ -199,7 +199,7 @@ return [
         'resend' => 'Karten noch einmal schicken',
         'resend_button' => 'Schicken',
         'resend_confirm' => 'Eine falsche Adresse kannst du hier gleich verbessern.|Alle :count Bestellungen gehen an die Adresse, die bei ihnen steht.',
-        'resend_changed' => 'Nicht verschickt: Inzwischen hat sich die Adresse oder an den Karten etwas geändert. Bitte noch einmal ansehen: :orders',
+        'resend_changed' => 'Nicht verschickt: Inzwischen hat sich die Adresse, der Termin oder etwas an den Karten geändert. Bitte noch einmal ansehen: :orders',
         'resent' => 'Karten verschickt.|Karten für :count Bestellungen verschickt.',
     ],
 

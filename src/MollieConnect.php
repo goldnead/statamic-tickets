@@ -319,15 +319,20 @@ class MollieConnect
         return ($seller->mollie['expires_at'] ?? 0) > now()->getTimestamp() + 300;
     }
 
-    /** @param array<string, mixed> $facts */
+    /**
+     * @param  Seller  $seller  As they were when Mollie was asked.
+     * @param  array<string, mixed>  $facts
+     */
     private function remember(Seller $seller, array $facts): void
     {
         DB::transaction(function () use ($seller, $facts): void {
             $current = $this->hold($seller);
 
-            // Disconnected while Mollie was being asked. An account without
-            // keys would look connected and could not be used or removed.
-            if ($current->mollie === null && ! isset($facts['refresh_token'])) {
+            // Disconnected while Mollie was being asked, or connected to another
+            // account. One without keys would look connected and could not be
+            // used or removed, and what is true of the old one is not of the new.
+            if (! isset($facts['refresh_token'])
+                && ($current->mollie === null || $current->mollie['organization'] !== ($seller->mollie['organization'] ?? null))) {
                 return;
             }
 

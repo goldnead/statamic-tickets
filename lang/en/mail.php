@@ -45,7 +45,8 @@ return [
     ],
     'refund_came_back_seller' => [
         'subject' => 'Refund came back: order :number for :event',
-        'body' => 'the refund of order :number by :name did not arrive, and the money is back. The tickets for :event on :when stay cancelled. Please sort out how :name gets the money, by bank transfer for example, or with a new refund on the payments screen. If a new refund is under way already, there is nothing to do.',
+        'body' => 'a refund of order :number by :name for :event on :when did not arrive, and the money is back. :cancelled Please sort out how :name gets the money, by bank transfer for example, or with a new refund on the payments screen. If a new refund is under way already, there is nothing to do.',
+        'cancelled' => 'It was for: :tickets. That stays cancelled.',
     ],
     'overbooked_seller' => [
         'subject' => 'Please refund: order :number for :event',

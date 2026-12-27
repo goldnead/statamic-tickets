@@ -34,8 +34,10 @@ class SendTickets implements ShouldQueue
         $order = Order::query()->findOrFail($this->orderId);
         $refunds->closeDoor($order->payment_id);
 
-        // Everything cancelled or about to be, or the address is gone: nothing left to send.
-        if ($order->email === null || $order->goodTickets()->isEmpty()) {
+        // Everything cancelled or about to be, or the address is gone: nothing
+        // left to send. When the date is called off the buyer hears that, and
+        // must not read after it how to get in.
+        if ($order->email === null || $order->sale->occurrence->isCancelled() || $order->goodTickets()->isEmpty()) {
             return;
         }
 
@@ -43,9 +45,10 @@ class SendTickets implements ShouldQueue
             ->locale($order->locale ?? app()->getLocale()));
 
         // False: the brand has no sender address. The mailer has logged it, and
-        // the order stays marked as not sent.
+        // the order stays marked as not sent. So it does when somebody has
+        // corrected the address while the mail server took its time.
         if ($sent) {
-            $order->forceFill(['mailed_at' => Order::now()])->save();
+            Order::query()->whereKey($order->id)->where('email', $order->email)->update(['mailed_at' => Order::now()]);
         }
     }
 }

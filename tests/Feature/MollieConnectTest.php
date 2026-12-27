@@ -432,6 +432,19 @@ it('does not bring half an account back when it is disconnected during a check',
     expect($seller->fresh()->accountState())->toBe('none');
 });
 
+it('writes nothing about the old account down for the new one', function () {
+    $seller = ($this->choir)();
+    $checked = $seller->fresh();
+    app(MollieConnect::class)->disconnect($seller);
+    app(MollieConnect::class)->connect($seller, 'code-Nebenan');
+    $account = $seller->fresh()->mollie;
+
+    // Mollie was asked about the first one, and its answer comes now.
+    app(MollieConnect::class)->check($checked);
+
+    expect($seller->fresh()->mollie)->toBe($account);
+});
+
 it('notices at the first refused sale that the access is gone', function () {
     $seller = ($this->choir)();
     $sale = $this->sale(['seller_id' => $seller->id]);

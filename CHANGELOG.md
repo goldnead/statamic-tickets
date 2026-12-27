@@ -51,8 +51,18 @@ Run `php artisan migrate` after the update.
 - When a refund failed and another ticket of the same order was refunded after that, the mark "refund failed"
   went away, and nobody was reminded of the first ticket. It stays now until that ticket is refunded or
   somebody marks it as done, and the next refund on the payments screen takes that ticket first.
-- When somebody paid an overbooked order by hand while a refund for many orders was running, that one could
-  send the money a second time.
+- When somebody paid an overbooked order by hand while a refund of it was being sent, or was waiting for its
+  turn in a refund for many orders, the money could go out twice.
+- When a refund came back, the e-mail to the seller said that all tickets of the order stay cancelled, also
+  those that were still good. It names the ones it was for now.
+- An e-mail that was stuck in the queue still promised the buyer a refund that had come back in the meantime,
+  or sent the entry codes after the date had been called off. **Send tickets again** is not on offer any more
+  for a date that has been called off.
+- E-mails to a seller that were stuck in the queue went to the old address after it had been corrected.
+- When the address of an order was corrected while its tickets were being sent to the old one, they counted as
+  sent to the new one.
+- When a seller connected another Mollie account while the old one was being checked, facts about the old one
+  could be noted for the new one.
 - The e-mail about a new time said that the tickets stay valid, also when a refund of them was under way.
 - When the bank took back a second payment without saying how much, the order stayed "paid twice".
 - **Send tickets again** could write an old address back into an order that had been corrected or erased

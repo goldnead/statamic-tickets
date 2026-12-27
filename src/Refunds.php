@@ -19,9 +19,11 @@ use Goldnead\Tickets\Models\Order;
 use Goldnead\Tickets\Models\Sale;
 use Goldnead\Tickets\Models\Ticket;
 use Goldnead\Tickets\Support\Seats;
+use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -71,6 +73,29 @@ class Refunds
      * @throws RefundFailed Also when one of the chosen tickets has been used or cancelled in the meantime. Then none of them is touched.
      */
     public function cancel(Order $order, ?array $ticketIds = null): int
+    {
+        $count = $this->lock($order)->get(fn (): int => $this->cancelNow($order, $ticketIds));
+
+        return $count === false ? throw new RefundFailed(__('tickets::cp.refund.under_way')) : $count;
+    }
+
+    /**
+     * Held while a refund is on its way to the provider. Payments notes it down
+     * only after it has read the provider's list, and until then nobody may say
+     * that they have paid the same money by hand.
+     *
+     * Two minutes, longer than those requests can take. After a crash it opens
+     * by itself.
+     *
+     * ponytail: as good as the cache. Several servers need one they share.
+     */
+    private function lock(Order $order): Lock
+    {
+        return Cache::lock('statamic-tickets.refund.'.$order->uuid, 120);
+    }
+
+    /** @param list<int>|null $ticketIds */
+    private function cancelNow(Order $order, ?array $ticketIds): int
     {
         $this->clearUp($order);
 
@@ -479,7 +504,7 @@ class Refunds
             $order = Order::query()->whereKey($order->id)->lockForUpdate()->firstOrFail();
             $problem = $order->problem;
 
-            if ($problem === null || $order->state() !== $seen || $this->isUndecided($order)) {
+            if ($problem === null || $order->state() !== $seen || $this->isUndecided($order) || ! $this->lock($order)->get(fn () => true)) {
                 return false;
             }
 
@@ -1046,7 +1071,7 @@ class Refunds
     private function report(Order $order, string $problem): void
     {
         $order->flag($problem);
-        SendNotice::tell($order->id, $problem.'_seller', $order->sale->seller->email);
+        SendNotice::tell($order->id, $problem.'_seller');
     }
 
     /**
@@ -1127,7 +1152,7 @@ class Refunds
         }, 3);
 
         if ($count > 0) {
-            SendNotice::tell($order->id, $reason, null, ['count' => $count]);
+            SendNotice::tell($order->id, $reason, array_filter(['count' => $count, 'refund_id' => $refundId]));
         }
     }
 }

@@ -17,6 +17,7 @@ use Goldnead\Tickets\Mail\Notice;
 use Goldnead\Tickets\Models\Order;
 use Goldnead\Tickets\Models\Ticket;
 use Goldnead\Tickets\Refunds;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 
@@ -306,7 +307,7 @@ it('waits with "done" until the refund that pays the debt is through', function 
 it('asks the seller for nothing that was done while the e-mail was waiting', function (string $kind, Closure $given, Closure $meanwhile, ?int $owed) {
     $order = $this->paidOrder($this->sale(), [2]);
     $given->call($this, $order);
-    $send = fn () => dispatch_sync(new SendNotice($order->id, $kind, 'chor@example.test', ['tickets' => 'Normalpreis']));
+    $send = fn () => dispatch_sync(new SendNotice($order->id, $kind, ['tickets' => 'Normalpreis']));
     Mail::fake();
     $send();
     Mail::assertSent(Notice::class, 1);
@@ -344,7 +345,7 @@ it('asks the seller for nothing that was done while the e-mail was waiting', fun
 it('remembers a refund that failed until that ticket is refunded, whatever becomes of the others', function () {
     $order = $this->paidOrder($this->sale(), [3]);
     [$failed, $other, $third] = $order->tickets->all();
-    $send = fn () => dispatch_sync(new SendNotice($order->id, 'refund_failed_seller', 'chor@example.test'));
+    $send = fn () => dispatch_sync(new SendNotice($order->id, 'refund_failed_seller'));
     $fail = function (Ticket ...$tickets) use ($order): void {
         $this->provider->refundsLater = true;
         app(Refunds::class)->cancel($order->fresh(), array_map(fn (Ticket $ticket) => $ticket->id, $tickets));
@@ -387,7 +388,7 @@ it('asks for no second try of a refund while that one is under way', function (b
     $this->provider->refundFails = null;
     $this->provider->refundsLater = true;
     $onPaymentsScreen ? refundOneOnThePaymentsScreen($order) : app(Refunds::class)->cancel($order, [$again->id]);
-    $send = fn () => dispatch_sync(new SendNotice($order->id, 'refund_failed_seller', 'chor@example.test'));
+    $send = fn () => dispatch_sync(new SendNotice($order->id, 'refund_failed_seller'));
 
     Mail::fake();
     $send();
@@ -420,6 +421,78 @@ it('sends no money that somebody has paid by hand since the order was loaded', f
     expect(app(Refunds::class)->cancel($loaded))->toBe(0)
         ->and($this->provider->refunds)->toHaveCount(1)
         ->and($order->fresh()->status)->toBe(OrderStatus::Refunded);
+});
+
+it('lets nobody pay by hand while the provider is being asked for the same money', function () {
+    $order = $this->paidOrder($this->sale(), [2]);
+    $order->tickets()->update(['status' => TicketStatus::Released]);
+    $order->forceFill(['status' => OrderStatus::Overbooked])->save();
+    app(Refunds::class)->cancel($order->fresh());
+    $this->provider->settleRefund(failed: true);
+    app(PaymentRefunds::class)->releaseFailed($order->payment(), $this->provider->refunds[0]);
+
+    // Its list of refunds is being read. Payments has nothing on record yet.
+    $isDone = null;
+    $this->provider->meanwhile = function () use ($order, &$isDone): void {
+        $isDone = app(Refunds::class)->done($order, $order->fresh()->state());
+    };
+    app(Refunds::class)->cancel($order->fresh());
+
+    expect($isDone)->toBeFalse()
+        ->and($this->provider->refunds)->toHaveCount(2)
+        ->and($order->fresh()->settled_cent)->toBe(0)
+        ->and($order->fresh()->status)->toBe(OrderStatus::Refunded);
+});
+
+it('promises the buyer no money that has come back in the meantime', function () {
+    $order = $this->paidOrder($this->sale(), [1]);
+    Bus::fake([SendNotice::class]);
+    app(Refunds::class)->cancel($order);
+    $notice = Bus::dispatched(SendNotice::class)->sole();
+    $kinds = function () use ($notice): array {
+        Mail::fake();
+        app()->call([$notice, 'handle']);
+
+        return Mail::sent(Notice::class)->map(fn (Notice $mail) => $mail->kind)->all();
+    };
+    expect($kinds())->toBe(['refunded']);
+
+    app(PaymentRefunds::class)->releaseFailed($order->payment(), $this->provider->refunds[0]);
+
+    // The ticket is gone all the same.
+    expect($kinds())->toBe(['cancelled']);
+});
+
+it('tells the seller which tickets stay cancelled when a refund comes back', function (bool $isGoodwill) {
+    $order = $this->paidOrder($this->sale(), [2]);
+    [$gone, $good] = $order->tickets->all();
+    $isGoodwill
+        ? app(PaymentRefunds::class)->record($order->payment(), 500, 're_dashboard')
+        : app(Refunds::class)->cancel($order, [$gone->id]);
+    Mail::fake();
+    app(PaymentRefunds::class)->releaseFailed($order->payment(), $isGoodwill ? ['id' => 're_dashboard', 'amount' => 500] : $this->provider->refunds[0]);
+
+    Mail::assertSent(Notice::class, function (Notice $mail) use ($isGoodwill, $gone, $good): bool {
+        $text = $mail->content()->with['text'];
+
+        return $mail->kind === 'refund_came_back_seller'
+            && ! str_contains($text, $good->shortCode())
+            && str_contains($text, $gone->shortCode()) === ! $isGoodwill
+            && str_contains($text, 'cancelled') === ! $isGoodwill;
+    });
+})->with(['of one ticket' => [false], 'of no ticket' => [true]]);
+
+it('writes to the seller at the address they have now', function () {
+    $order = $this->paidOrder($this->sale(), [1]);
+    $order->flag('refund_came_back');
+    $notice = new SendNotice($order->id, 'refund_came_back_seller');
+    $order->sale->seller->update(['email' => 'new@example.test']);
+    Mail::fake();
+
+    dispatch_sync($notice);
+
+    Mail::assertSent(Notice::class, 1);
+    Mail::assertSent(Notice::class, fn (Notice $mail) => $mail->hasTo('new@example.test'));
 });
 
 it('remembers the free ticket as well that could not be cancelled along with the others', function () {
