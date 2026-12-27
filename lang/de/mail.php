@@ -16,11 +16,14 @@ return [
     ],
     'moved' => [
         'subject' => 'Neuer Termin: :event',
-        'body' => ':event ist verlegt. Der neue Termin ist :when. Bisher war es :previous. Die Karten gelten weiter. Wer am neuen Termin nicht kann, antwortet bitte auf diese E-Mail.',
+        'body' => ':event ist verlegt. Der neue Termin ist :when. Bisher war es :previous. :valid Wer am neuen Termin nicht kann, antwortet bitte auf diese E-Mail.',
+        'valid' => 'Die Karten gelten weiter.',
+        'some_valid' => 'Karten, für die gerade eine Erstattung läuft, gelten nicht. Alle anderen gelten weiter.',
     ],
     'called_off' => [
         'subject' => 'Abgesagt: :event',
-        'body' => ':event am :when findet nicht statt. Um die Erstattung kümmert sich :seller. Sobald das Geld unterwegs ist, kommt noch eine E-Mail.',
+        'body' => ':event am :when findet nicht statt. :refund',
+        'refund' => 'Um die Erstattung kümmert sich :seller. Sobald das Geld unterwegs ist, kommt noch eine E-Mail.',
     ],
     'refunded' => [
         'subject' => 'Erstattung für :event',
@@ -38,16 +41,27 @@ return [
         'subject' => 'Leider keine Plätze mehr: :event',
         'body' => 'die Zahlung für :event kam erst an, als keine Plätze mehr frei waren. Es gibt deshalb leider keine Karten. :seller erstattet den Betrag von :total.',
     ],
+    // Statt „overbooked“, wenn der Termin abgesagt ist.
+    'paid_late' => [
+        'subject' => 'Abgesagt: :event',
+        'body' => 'die Zahlung für :event am :when ist angekommen, aber die Veranstaltung findet nicht statt. Es gibt deshalb keine Karten. :seller erstattet den Betrag von :total.',
+    ],
+    'paid_late_seller' => [
+        'subject' => 'Bitte erstatten: Bestellung :number für :event',
+        'body' => ':event am :when ist abgesagt, und trotzdem kam noch eine Zahlung an. Die Bestellung :number von :name hat keine Karten bekommen. Bitte :total erstatten.',
+    ],
     'refund_failed_seller' => [
         'subject' => 'Erstattung fehlgeschlagen: Bestellung :number für :event',
-        'body' => 'die Erstattung für die Bestellung :number von :name ging nicht durch. Es ist kein Geld geflossen, und die Karten für :event am :when gelten wieder. Bitte im Control Panel noch einmal erstatten. Warum es nicht ging, sagt der Zahlungsanbieter.',
+        'body' => 'eine Erstattung für die Bestellung :number von :name ging nicht durch. Betroffen: :tickets. Dafür ist kein Geld geflossen. :good_again Bitte im Control Panel noch einmal erstatten, sobald für diese Bestellung keine andere Erstattung läuft: an der Bestellung, oder unter Zahlungen, wenn die Karte schon benutzt ist. Warum es nicht ging, sagt der Zahlungsanbieter.',
+        'good_again' => 'Was noch nicht benutzt ist, gilt für :event am :when wieder.',
     ],
     'refund_came_back_seller' => [
         'subject' => 'Erstattung kam zurück: Bestellung :number für :event',
-        'body' => 'die Erstattung für die Bestellung :number von :name ist nicht angekommen, das Geld ist wieder da. Die Karten für :event am :when bleiben storniert. Bitte klären, wie :name das Geld bekommt, zum Beispiel per Überweisung oder mit einer neuen Erstattung unter Zahlungen.',
+        'body' => 'eine Erstattung für die Bestellung :number von :name für :event am :when ist nicht angekommen, das Geld ist wieder da. :cancelled Bitte klären, wie :name das Geld bekommt, zum Beispiel per Überweisung oder mit einer neuen Erstattung unter Zahlungen. Läuft schon eine neue Erstattung, ist nichts zu tun.',
+        'cancelled' => 'Betroffen: :tickets. Das bleibt storniert.',
     ],
     'overbooked_seller' => [
         'subject' => 'Bitte erstatten: Bestellung :number für :event',
-        'body' => 'eine Zahlung über :total kam an, als für :event am :when keine Plätze mehr frei waren. Die Bestellung :number von :name hat keine Karten bekommen. Bitte das Geld erstatten oder die Plätze erhöhen und eine neue Bestellung vereinbaren.',
+        'body' => 'eine Zahlung kam an, als für :event am :when keine Plätze mehr frei waren. Die Bestellung :number von :name hat keine Karten bekommen. Bitte :total erstatten oder die Plätze erhöhen und eine neue Bestellung vereinbaren.',
     ],
 ];

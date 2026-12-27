@@ -7,6 +7,7 @@ use Goldnead\Accounts\Contracts\ErasesPersonalData;
 use Goldnead\Accounts\PersonalData\ErasureResult;
 use Goldnead\Tickets\Models\Order;
 use Goldnead\Tickets\Models\Ticket;
+use Goldnead\Tickets\Refunds;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Schema;
 use Statamic\Auth\User;
@@ -36,18 +37,23 @@ class PersonalData implements ContributesPersonalData, ErasesPersonalData
 
     public function collect(User $user): array
     {
+        // A refund that was started just now is not on its tickets yet.
+        $this->orders($user)->pluck('payment_id')->each(fn ($paymentId) => app(Refunds::class)->closeDoor($paymentId));
+
         return ['orders' => $this->orders($user)->with('sale.occurrence', 'tickets.type')->get()->map(fn (Order $order) => [
             'number' => $order->number(),
             'name' => $order->name,
             'email' => $order->email,
             'event' => $order->sale->title(),
             'starts_at' => $order->sale->occurrence->starts_at->toIso8601String(),
+            'event_status' => $order->sale->occurrence->status->value,
             'status' => $order->status->value,
             'total' => $order->total(),
             'ordered_at' => $order->created_at?->toIso8601String(),
             'tickets' => $order->tickets->map(fn (Ticket $ticket) => [
                 'type' => $ticket->type->name,
                 'status' => $ticket->status->value,
+                'refund_requested_at' => $ticket->refund_requested_at?->toIso8601String(),
                 'checked_in_at' => $ticket->checked_in_at?->toIso8601String(),
             ])->all(),
         ])->all()];

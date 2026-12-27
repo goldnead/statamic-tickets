@@ -6,6 +6,7 @@ use Goldnead\StatamicPayments\Support\Money;
 use Goldnead\Tickets\Enums\TicketStatus;
 use Goldnead\Tickets\Models\Sale;
 use Goldnead\Tickets\Models\Ticket;
+use Goldnead\Tickets\Refunds;
 use Illuminate\Support\Str;
 
 /**
@@ -16,6 +17,11 @@ class GuestList
 {
     public static function write(Sale $sale, string $target): void
     {
+        // The door looks at the money for every ticket. Paper cannot, so this
+        // is the moment, and not the next run of the scheduler.
+        app(Refunds::class)->recover();
+        app(Refunds::class)->follow();
+
         $zone = $sale->occurrence->effectiveTimezone();
         $file = fopen($target, 'w');
 
@@ -36,7 +42,13 @@ class GuestList
                 Money::display($ticket->price_cent, $ticket->order->currency),
                 $ticket->shortCode(),
                 $ticket->order->number(),
-                __('tickets::cp.ticket_status.'.$ticket->status->value),
+                // The door refuses it already, and paper must not say otherwise.
+                match (true) {
+                    $ticket->status !== TicketStatus::Valid || $ticket->checked_in_at !== null => __('tickets::cp.ticket_status.'.$ticket->status->value),
+                    $ticket->refund_requested_at !== null => __('tickets::cp.refund_under_way'),
+                    $sale->occurrence->isCancelled() => __('tickets::cp.date_off'),
+                    default => __('tickets::cp.ticket_status.valid'),
+                },
                 (string) $ticket->order->created_at?->copy()->setTimezone($zone)->format('d.m.Y H:i'),
                 (string) $ticket->checked_in_at?->copy()->setTimezone($zone)->format('d.m.Y H:i'),
             ]));

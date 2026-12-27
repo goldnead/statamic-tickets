@@ -6,12 +6,15 @@ use Goldnead\Tickets\Enums\TicketStatus;
 use Goldnead\Tickets\Models\Order;
 use Goldnead\Tickets\Models\Sale;
 use Goldnead\Tickets\Models\Ticket;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Lets people in. Every ticket once.
  */
 class Door
 {
+    public function __construct(private Refunds $refunds) {}
+
     /** @return array<string, mixed> What the phone at the door shows. */
     public function scan(Sale $sale, string $scanned): array
     {
@@ -34,11 +37,20 @@ class Door
     /** @return array<string, mixed> */
     public function admit(Ticket $ticket): array
     {
-        // Two phones at two doors, one ticket: the database lets one of them win.
-        $admitted = Ticket::query()->whereKey($ticket->id)
-            ->where('status', TicketStatus::Valid->value)
-            ->whereNull('refund_requested_at')->whereNull('checked_in_at')
-            ->update(['checked_in_at' => Order::now()]) === 1;
+        $admitted = DB::transaction(function () use ($ticket): bool {
+            $this->refunds->closeDoor($ticket->order->payment_id);
+
+            // "Refund everybody" leaves out whoever has been checked in.
+            if ($ticket->order->sale->occurrence->isCancelled()) {
+                return false;
+            }
+
+            // Two phones at two doors, one ticket: the database lets one of them win.
+            return Ticket::query()->whereKey($ticket->id)
+                ->where('status', TicketStatus::Valid->value)
+                ->whereNull('refund_requested_at')->whereNull('checked_in_at')
+                ->update(['checked_in_at' => Order::now()]) === 1;
+        }, 3);
 
         $ticket->refresh();
 
@@ -51,10 +63,23 @@ class Door
         ] + $this->describe($ticket);
     }
 
-    /** For the wrong tap in the list. */
-    public function undo(Ticket $ticket): void
+    /**
+     * For the wrong tap in the list. Takes back the check-in this ticket was
+     * loaded with, and no later one.
+     *
+     * @return array<string, mixed>
+     */
+    public function undo(Ticket $ticket): array
     {
-        $ticket->forceFill(['checked_in_at' => null])->save();
+        $this->refunds->undone($ticket);
+
+        return $this->now($ticket->refresh());
+    }
+
+    /** @return array<string, mixed> What has become of a check-in somebody wants to take back. */
+    public function now(Ticket $ticket): array
+    {
+        return $ticket->checked_in_at === null ? ['result' => 'undone'] : ['result' => 'used'] + $this->describe($ticket);
     }
 
     /**
@@ -105,6 +130,8 @@ class Door
             'code' => $ticket->shortCode(),
             'admits' => $ticket->admits(),
             'checked_in' => $ticket->checked_in_at?->copy()->setTimezone($sale->occurrence->effectiveTimezone())->format('H:i'),
+            // Which check-in it is, for taking it back.
+            'since' => $ticket->checked_in_at?->getTimestamp(),
         ];
     }
 }

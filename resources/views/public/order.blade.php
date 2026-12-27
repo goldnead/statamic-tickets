@@ -1,20 +1,21 @@
 @include('tickets::public.style')
 @php($status = $order->status->value)
 @php($zone = $sale->occurrence->effectiveTimezone())
+@php($isOff = $sale->occurrence->isCancelled())
 <div class="tickets">
     <h1>{{ $sale->title() }}</h1>
     @include('tickets::public.event')
 
-    @if ($sale->occurrence->isCancelled())<p class="notice problem">{{ __('tickets::public.cancelled') }}</p>@endif
+    @if ($isOff)<p class="notice problem">{{ __('tickets::public.cancelled') }}</p>@endif
 
     @if ($status === 'paid')
-        @if ($order->tickets->contains(fn ($ticket) => $ticket->admits()))
+        @if ($order->tickets->contains(fn ($ticket) => $ticket->isGood()))
             <p>{{ $order->email ? __('tickets::public.status.paid', ['email' => $order->email]) : '' }} {{ __('tickets::public.show_codes') }}</p>
         @endif
         <ul class="codes">
             @foreach ($order->tickets as $ticket)
                 <li @class(['gone' => ! $ticket->admits()])>
-                    @if ($ticket->admits())<span role="img" aria-label="{{ __('tickets::public.code_for', ['type' => $ticket->type->name]) }}">{!! \Goldnead\Tickets\Support\Qr::svg($ticket->code) !!}</span>@endif
+                    @if ($ticket->isGood())<span role="img" aria-label="{{ __('tickets::public.code_for', ['type' => $ticket->type->name]) }}">{!! \Goldnead\Tickets\Support\Qr::svg($ticket->code) !!}</span>@endif
                     <span>
                         <strong>{{ $ticket->type->name }}</strong><br>
                         {{ $order->name }}<br>
@@ -25,17 +26,17 @@
                 </li>
             @endforeach
         </ul>
-        @if ($order->tickets->contains(fn ($ticket) => $ticket->admits()))
+        @if ($order->tickets->contains(fn ($ticket) => $ticket->isGood()))
             <button class="button plain" type="button" onclick="window.print()">{{ __('tickets::public.print') }}</button>
         @endif
         <p class="small no-print" style="margin-top:1rem"><a href="{{ route('statamic.events.occurrence', ['uuid' => $sale->occurrence->uuid]) }}">{{ __('tickets::public.calendar') }}</a></p>
     @else
-        <p class="notice" role="status">{{ __('tickets::public.status.'.$status, ['time' => $order->expires_at?->copy()->setTimezone($zone)->format('H:i')]) }}</p>
+        <p class="notice" role="status">{{ __('tickets::public.'.($isOff ? 'status_off.' : 'status.').$status, ['time' => $order->expires_at?->copy()->setTimezone($zone)->format('H:i')]) }}</p>
         @if ($status === 'held')
             {{-- The provider's notice can take a moment longer than the buyer's way back. --}}
             <meta http-equiv="refresh" content="5">
             @if ($payUrl)<a class="button plain" href="{{ $payUrl }}">{{ __('tickets::public.pay') }}</a>@endif
-        @elseif ($status === 'released')
+        @elseif ($status === 'released' && ! $isOff)
             <a class="button" href="{{ $sale->url() }}">{{ __('tickets::public.again') }}</a>
         @endif
     @endif

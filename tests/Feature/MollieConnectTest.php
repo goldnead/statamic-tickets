@@ -306,6 +306,29 @@ it('keeps the account as long as money is on its way, however long ago the date 
         $sale->occurrence->update(['starts_at' => now()->addDay()]);
         $this->lastOrder()->tickets()->update(['refund_requested_at' => now()]);
     }],
+    // The tickets do not say so, because the guests were there.
+    'a refund of used tickets that is not through' => [function (Sale $sale) {
+        ($this->mollieSays)('paid');
+        $sale->occurrence->update(['starts_at' => now()->addDay()]);
+        $this->lastOrder()->tickets()->update(['checked_in_at' => now()]);
+        DB::table('payment_refund_requests')->insert([
+            'payment_id' => $this->lastOrder()->payment_id, 'token' => '00000000-0000-4000-8000-000000000001', 'reference' => 're_1',
+            'amount_cent' => 1500, 'lines' => '[]', 'created_at' => now(),
+        ]);
+    }],
+    'a refund that is not through, of a payment that has turned a year old since' => [function (Sale $sale) {
+        ($this->mollieSays)('paid');
+        $sale->occurrence->update(['starts_at' => now()->addDay()]);
+        $this->lastOrder()->payment()->forceFill(['created_at' => now()->subDays(360)])->save();
+        DB::table('payment_refund_requests')->insert([
+            'payment_id' => $this->lastOrder()->payment_id, 'token' => '00000000-0000-4000-8000-000000000002', 'reference' => 're_2',
+            'amount_cent' => 1500, 'lines' => '[]', 'created_at' => now(),
+        ]);
+    }],
+    'a date that is not over yet' => [function (Sale $sale) {
+        ($this->mollieSays)('paid');
+        $sale->occurrence->update(['starts_at' => now()->addDay(), 'ends_at' => now()->addDays(20)]);
+    }],
     'a bank transfer after the seats were let go' => [function (Sale $sale) {
         $sale->occurrence->update(['starts_at' => now()->addDay()]);
         app(BoxOffice::class)->release($this->lastOrder());
@@ -344,15 +367,16 @@ it('takes no payment for an account that was disconnected a moment ago', functio
     expect($this->mollie->payments)->toBe([]);
 });
 
-it('sells for whoever the sale belongs to when the seats are taken', function () {
+it('sells for nobody when the sale gets another seller before the seats are taken', function () {
     $sale = $this->sale(['seller_id' => ($this->choir)()->id]);
     $quote = Quote::for($sale->load('seller', 'types'), [$sale->types[0]->uuid => 1]);
     Sale::query()->whereKey($sale->id)->update(['seller_id' => ($this->choir)('Nebenan')->id]);
 
-    app(BoxOffice::class)->order($quote, 'Gerda Gast', 'gast@example.test', 'browser-1');
-
-    expect($this->mollie->payments[$this->mollie->lastId()]['account'])->toBe('Nebenan')
-        ->and($this->lastOrder()->payment()->meta['sold_by'])->toBe('Chor Nebenan');
+    // Neither to the one the buyer has not seen, nor to the one who does not sell any more.
+    expect(fn () => app(BoxOffice::class)->order($quote, 'Gerda Gast', 'gast@example.test', 'browser-1'))
+        ->toThrow(OrderRefused::class, __('tickets::public.refused.changed'))
+        ->and($this->mollie->payments)->toBe([])
+        ->and($sale->fresh()->taken)->toBe(0)->and($sale->orders()->count())->toBe(0);
 });
 
 it('keeps the seller of a sale once somebody has ordered', function () {
@@ -419,6 +443,19 @@ it('does not bring half an account back when it is disconnected during a check',
     app(MollieConnect::class)->check($checked);
 
     expect($seller->fresh()->accountState())->toBe('none');
+});
+
+it('writes nothing about the old account down for the new one', function () {
+    $seller = ($this->choir)();
+    $checked = $seller->fresh();
+    app(MollieConnect::class)->disconnect($seller);
+    app(MollieConnect::class)->connect($seller, 'code-Nebenan');
+    $account = $seller->fresh()->mollie;
+
+    // Mollie was asked about the first one, and its answer comes now.
+    app(MollieConnect::class)->check($checked);
+
+    expect($seller->fresh()->mollie)->toBe($account);
 });
 
 it('notices at the first refused sale that the access is gone', function () {

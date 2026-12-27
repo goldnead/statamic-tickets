@@ -38,7 +38,11 @@ class CancelTickets extends Action
     {
         $order = $this->items->count() === 1 ? $this->items->first() : null;
 
-        if (! $order instanceof Order || count(self::open($order)) < 2) {
+        // Also for a single ticket, and for none. Statamic asks again when the
+        // form is sent and drops what has no field any more. If somebody has
+        // come in on a ticket in between, the choice would be gone, and the
+        // money would go back for all the others.
+        if (! $order instanceof Order || $order->status === OrderStatus::Overbooked) {
             return [];
         }
 
@@ -64,7 +68,7 @@ class CancelTickets extends Action
     public function run($items, $values)
     {
         $refunds = app(Refunds::class);
-        $chosen = $items->count() === 1 && isset($values['tickets']) ? array_map(intval(...), $values['tickets']) : null;
+        $chosen = isset($values['tickets']) ? array_map(intval(...), $values['tickets']) : null;
         $cancelled = 0;
         $failed = [];
 

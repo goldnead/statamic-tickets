@@ -93,7 +93,7 @@ class SaleController extends Controller
                 ['label' => __('tickets::cp.sold'), 'value' => $sold.' / '.$sale->capacity],
                 ['label' => __('tickets::cp.reserved'), 'value' => $sale->taken - $sold],
                 ['label' => __('tickets::cp.free'), 'value' => $sale->free()],
-                ['label' => __('tickets::cp.revenue'), 'value' => Money::display((int) (clone $valid)->sum('price_cent'), Quote::currency())],
+                ['label' => __('tickets::cp.revenue'), 'value' => Money::display(app(Refunds::class)->revenue($sale), Quote::currency())],
                 ['label' => __('tickets::cp.checked_in'), 'value' => (clone $valid)->whereNotNull('checked_in_at')->count()],
             ],
             'types' => $sale->types->map(fn (TicketType $type) => [
@@ -176,17 +176,29 @@ class SaleController extends Controller
         return back()->with('success', __('tickets::cp.door_renewed'));
     }
 
-    public function refundAll(int $ticketSale): RedirectResponse
+    public function refundAll(Refunds $refunds, int $ticketSale): RedirectResponse
     {
         $sale = $this->find($ticketSale);
 
         // For a concert that takes place this would be a very expensive click.
         abort_unless($sale->occurrence->isCancelled(), 409);
 
-        $orders = $this->refundable($sale)->pluck('id');
-        $orders->each(fn (int $id) => RefundOrder::dispatch($id));
+        // One refund after the other. An order with one under way keeps its
+        // button until somebody presses it again.
+        [$waiting, $orders] = $this->refundable($sale)->orderBy('id')->get()
+            ->partition(fn (Order $order) => $refunds->hasToWait($order));
+        $orders->each(fn (Order $order) => RefundOrder::dispatch($order->id));
 
-        return back()->with('success', trans_choice('tickets::cp.refunds_started', $orders->count()));
+        // Called off with people inside. Whether they get their money back as
+        // well is for the seller to say.
+        $used = $sale->tickets()->where('status', TicketStatus::Valid->value)->where('price_cent', '>', 0)
+            ->whereNotNull('checked_in_at')->whereNull('cancel_reason')->whereNull('refund_requested_at')->count();
+
+        return back()->with('success', implode(' ', array_filter([
+            $orders->isEmpty() ? null : trans_choice('tickets::cp.refunds_started', $orders->count()),
+            $waiting->isEmpty() ? null : trans_choice('tickets::cp.refunds_waiting', $waiting->count()),
+            $used === 0 ? null : trans_choice('tickets::cp.refunds_used', $used),
+        ])));
     }
 
     public function guests(int $ticketSale): StreamedResponse
@@ -246,8 +258,11 @@ class SaleController extends Controller
             ->orderBy($sort, $request->input('order') === 'asc' ? 'asc' : 'desc')->orderByDesc('id')
             ->paginate(max(1, min(500, $request->integer('perPage', (int) config('tickets.cp.per_page', 50)))));
 
+        $returned = app(Refunds::class)->returned($page->getCollection());
+        $open = app(Refunds::class)->open($page->getCollection());
+
         return [
-            'data' => array_map(fn (Order $order) => $this->order($order), $page->items()),
+            'data' => array_map(fn (Order $order) => $this->order($order, $returned[$order->id], $open[$order->id] ?? null), $page->items()),
             'meta' => [
                 'columns' => $this->orderColumns(),
                 'activeFilterBadges' => [],
@@ -261,21 +276,23 @@ class SaleController extends Controller
         ];
     }
 
-    /** @return array<string, mixed> */
-    private function order(Order $order): array
+    /**
+     * @param  bool|null  $isUnderWay  What {@see Refunds::open()} says about this one.
+     * @return array<string, mixed>
+     */
+    private function order(Order $order, int $returned, ?bool $isUnderWay): array
     {
         $valid = $order->tickets->where('status', TicketStatus::Valid);
-        $isMarked = $order->tickets->whereNotNull('refund_requested_at')->isNotEmpty();
-        $refunded = $order->status === OrderStatus::Refunded
-            ? $order->total_cent
-            : (int) $order->tickets->where('cancel_reason', 'refunded')->sum('price_cent');
+        // Before 0.2.1 nobody wrote down what had been paid by hand.
+        $refunded = $order->status === OrderStatus::Refunded ? $order->total_cent : $returned;
 
         [$label, $color] = match (true) {
             // Takes a day or two with most providers, and nobody has to do anything.
-            ($isMarked || $order->status === OrderStatus::Overbooked) && app(Refunds::class)->isUnderWay($order) => [__('tickets::cp.refund_under_way'), 'blue'],
-            // Somebody has to look at these two.
-            $order->status === OrderStatus::Overbooked => [$order->status->label(), 'red'],
-            $isMarked => [__('tickets::cp.refund_open'), 'red'],
+            $isUnderWay === true => [__('tickets::cp.refund_under_way'), 'blue'],
+            // Somebody has to look at these two. The money may be gone, so this
+            // one comes before "please refund".
+            $isUnderWay === false => [__('tickets::cp.refund_open'), 'red'],
+            $order->status === OrderStatus::Overbooked => [$order->sale->occurrence->isCancelled() ? __('tickets::cp.please_refund') : $order->status->label(), 'red'],
             $order->status === OrderStatus::Paid && $valid->isEmpty() => [__('tickets::cp.all_cancelled'), 'default'],
             $order->status === OrderStatus::Paid => [$order->status->label(), 'green'],
             default => [$order->status->label(), 'default'],
@@ -294,8 +311,10 @@ class SaleController extends Controller
             'created_at' => $order->created_at?->copy()->setTimezone($order->sale->occurrence->effectiveTimezone())->format('d.m.Y H:i'),
             'status' => $label,
             'color' => $color,
-            'problem' => $order->problem === null ? null : __('tickets::cp.problem.'.$order->problem),
-            'not_mailed' => $order->status === OrderStatus::Paid && $order->mailed_at === null && $order->email !== null && $valid->isNotEmpty(),
+            'problem' => app(Refunds::class)->problem($order),
+            // Only where "Send tickets again" helps.
+            'not_mailed' => $order->status === OrderStatus::Paid && $order->email !== null
+                && $valid->contains(fn (Ticket $ticket) => $ticket->mailed_at === null && $ticket->isGood()),
             'url' => $order->url(),
         ];
     }

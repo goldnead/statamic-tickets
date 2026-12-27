@@ -53,16 +53,16 @@ class SaleController extends Controller
             'name' => ['required', 'string', 'max:191'],
             'email' => ['required', 'string', 'email', 'max:191'],
             't' => ['required', 'array', 'max:50'],
-            'total' => ['required', 'integer'],
+            'seen' => ['nullable', 'string'],
         ], attributes: ['name' => __('tickets::public.name'), 'email' => __('tickets::public.email')]);
 
         try {
             $quote = Quote::for($sale, $input['t']);
 
-            // The button is a promise to pay the amount above it. If that
-            // changed since the page was opened, it has to be read again.
-            if ($quote->totalCent !== (int) $input['total']) {
-                throw OrderRefused::because('price_changed');
+            // The button is a promise to pay what is above it. If that changed
+            // since the page was opened, it has to be read again.
+            if ($quote->seen() !== ($input['seen'] ?? null)) {
+                throw OrderRefused::because('changed');
             }
 
             return redirect()->away($office->order($quote, trim($input['name']), trim($input['email']), $request->session()->getId()));

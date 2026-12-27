@@ -15,11 +15,14 @@ return [
     ],
     'moved' => [
         'subject' => 'New date: :event',
-        'body' => ':event has been moved. The new date is :when. It was :previous. The tickets stay valid. If the new date does not work, please reply to this e-mail.',
+        'body' => ':event has been moved. The new date is :when. It was :previous. :valid If the new date does not work, please reply to this e-mail.',
+        'valid' => 'The tickets stay valid.',
+        'some_valid' => 'Tickets with a refund under way are not valid. All others stay valid.',
     ],
     'called_off' => [
         'subject' => 'Cancelled: :event',
-        'body' => ':event on :when will not take place. :seller takes care of the refund. There will be another e-mail once the money is on its way.',
+        'body' => ':event on :when will not take place. :refund',
+        'refund' => ':seller takes care of the refund. There will be another e-mail once the money is on its way.',
     ],
     'refunded' => [
         'subject' => 'Refund for :event',
@@ -35,18 +38,29 @@ return [
     ],
     'overbooked' => [
         'subject' => 'No seats left: :event',
-        'body' => 'the payment for :event arrived when no seats were left. Unfortunately there are no tickets. :seller will refund the amount of :total.',
+        'body' => 'the payment for :event arrived when no seats were left. Unfortunately there are no tickets. The amount of :total is refunded by :seller.',
+    ],
+    // Instead of "overbooked" when the date has been called off.
+    'paid_late' => [
+        'subject' => 'Cancelled: :event',
+        'body' => 'the payment for :event on :when has arrived, but the event will not take place. There are no tickets for it. The amount of :total is refunded by :seller.',
+    ],
+    'paid_late_seller' => [
+        'subject' => 'Please refund: order :number for :event',
+        'body' => ':event on :when has been cancelled, and a payment for it has arrived all the same. Order :number by :name did not get any tickets. Please refund :total.',
     ],
     'refund_failed_seller' => [
         'subject' => 'Refund failed: order :number for :event',
-        'body' => 'the refund of order :number by :name did not go through. No money has moved, and the tickets for :event on :when are valid again. Please refund it once more in the Control Panel. The payment provider knows why it failed.',
+        'body' => 'a refund of order :number by :name did not go through. It was for: :tickets. No money has moved for that. :good_again Please refund it once more in the Control Panel, as soon as no other refund of this order is under way: on the order, or on the payments screen for a ticket that has been used. The payment provider knows why it failed.',
+        'good_again' => 'What has not been used yet is good for :event on :when again.',
     ],
     'refund_came_back_seller' => [
         'subject' => 'Refund came back: order :number for :event',
-        'body' => 'the refund of order :number by :name did not arrive, and the money is back. The tickets for :event on :when stay cancelled. Please sort out how :name gets the money, by bank transfer for example, or with a new refund on the payments screen.',
+        'body' => 'a refund of order :number by :name for :event on :when did not arrive, and the money is back. :cancelled Please sort out how :name gets the money, by bank transfer for example, or with a new refund on the payments screen. If a new refund is under way already, there is nothing to do.',
+        'cancelled' => 'It was for: :tickets. That stays cancelled.',
     ],
     'overbooked_seller' => [
         'subject' => 'Please refund: order :number for :event',
-        'body' => 'a payment of :total arrived when no seats were left for :event on :when. Order :number by :name did not get any tickets. Please refund the money, or raise the number of seats and arrange a new order.',
+        'body' => 'a payment arrived when no seats were left for :event on :when. Order :number by :name did not get any tickets. Please refund :total, or raise the number of seats and arrange a new order.',
     ],
 ];

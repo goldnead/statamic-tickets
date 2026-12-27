@@ -24,10 +24,6 @@ class FollowPayments
     public function handlePaid(PaymentPaid $event): void
     {
         $this->office->confirm($event->payment);
-
-        // Delivered late, on a second try. A refund booked in the meantime found
-        // no valid ticket to cancel.
-        $this->refunds->refunded($event->payment->fresh() ?? $event->payment);
     }
 
     public function handleFailed(PaymentFailed $event): void
@@ -42,11 +38,13 @@ class FollowPayments
 
     public function handleReversed(RefundReversed $event): void
     {
-        $this->refunds->reversed($event->payment);
+        $this->refunds->reversed($event->payment, $event->refundId);
     }
 
     public function handleChargedBack(PaymentChargedBack $event): void
     {
-        $this->refunds->chargedBack($event->payment);
+        // A bank takes back only what was paid. If nobody has told us about the
+        // payment, nobody will: payments does not deliver one that is disputed.
+        $this->office->confirm($event->payment);
     }
 }

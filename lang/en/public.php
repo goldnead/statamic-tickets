@@ -34,9 +34,16 @@ return [
     'status' => [
         'held' => 'The payment is still open. The seats are reserved until :time. This page refreshes by itself.',
         'paid' => 'Thank you. The tickets are also on their way to :email.',
-        'released' => 'The order was not paid and the seats are free again. Nothing was charged.',
+        'released' => 'No payment has arrived, and the seats are free again. If a bank transfer is on its way already, please do not order again: when it arrives, there are tickets if seats are left, or else the money will be refunded.',
         'overbooked' => 'The payment arrived when no seats were left. There are no tickets, and the money will be refunded.',
         'refunded' => 'The payment arrived when no seats were left. The money is on its way back, which usually takes a few working days.',
+    ],
+    // The same when the date has been called off.
+    'status_off' => [
+        'held' => 'Please do not pay for this order any more. If the payment is on its way already, the money will be refunded.',
+        'released' => 'No payment has arrived. If it is on its way already, the money will be refunded.',
+        'overbooked' => 'There are no tickets, and the money will be refunded.',
+        'refunded' => 'There are no tickets. The money is on its way back, which usually takes a few working days.',
     ],
     'pay' => 'Go to payment',
     'again' => 'Order again',
@@ -58,7 +65,7 @@ return [
         'quantity' => 'Something is wrong with the quantity.',
         'empty' => 'No ticket has been selected yet.',
         'too_many' => 'One order can hold :max tickets at most.',
-        'price_changed' => 'The price has just changed. Please check the order again.',
+        'changed' => 'Something about this order has just changed. Nothing was charged. Please check it again.',
         'still_open' => 'There is still an open order for this date that is being paid.',
         'already_paid' => 'The previous order for this date has already been paid.',
         'checkout' => 'The payment cannot be started right now. Nothing was charged. Please try again in a few minutes.',

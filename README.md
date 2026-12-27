@@ -44,6 +44,23 @@ php artisan migrate
 
 Then set up your payment provider as described in `statamic-payments`. Free tickets need none.
 
+### Updating
+
+Stop the queue worker first and let it finish what it is doing. A worker that still runs the old version
+cannot read the jobs of the new one, and old and new must not write to the same orders.
+
+```bash
+php artisan down
+# stop the queue worker
+composer update goldnead/statamic-tickets --with-dependencies
+php artisan migrate
+# start the queue worker
+php artisan up
+```
+
+If you have published the views or the translations, your copies stay as they are. The `CHANGELOG.md` names
+the ones that have changed. Take the changes over before `php artisan up`.
+
 ## Usage
 
 ### The first sale
@@ -63,6 +80,10 @@ is the check-in link for the people at the door.
 Send the check-in link to whoever stands there. It needs no app and no login. Guests are found by
 camera or by name. The link works until a day after the date. If it reaches the wrong person, create
 a new one on the sale's screen and the old one stops working.
+
+Once the date has been called off, nobody is checked in any more. Whoever was checked in before that is
+left out of **Refund everybody**. If that money is to go back as well, take the check-in back at the
+door, or refund the ticket on the payments screen.
 
 The phone needs a network connection. For a hall without one, print the guest list beforehand
 (**⋯ → Guest list as CSV**).
@@ -172,24 +193,42 @@ order has to wait.
 
 If the refund fails, the ticket is valid again, the order is marked and the seller gets an e-mail. If
 nobody knows whether the money went (the connection broke in the middle), the ticket stays blocked
-and the order says "refund unclear". Within the hour the package asks the provider and sorts it out.
+and the order says "refund unclear". Within the hour, or when you try again after 15 minutes, the
+package asks the provider and sorts it out.
 
-A refund started on the payments screen is followed as well: it closes the door for the newest unused
-tickets of that kind within a minute. One made in the provider's own dashboard cancels the tickets
-when it returns the whole amount. Any smaller amount, such as 5 € for a bad seat, leaves them valid.
+A refund started on the payments screen is followed as well: it closes the door at once for the tickets
+of that kind whose refund has failed before, or else for the newest unused ones. One made in the
+provider's own dashboard cancels the tickets when it returns the whole amount. Any smaller amount, such
+as 5 € for a bad seat, leaves them valid.
+
+**Refund here and not in Mollie's dashboard.** Mollie says nothing about a refund made there until it is
+carried out, usually on the next working day, and until then the tickets open the door. Somebody who
+comes in on one of them is found afterwards: the order says "money returned, ticket already used".
+
+A ticket somebody has come in on is never cancelled, and its seat is not sold again. If its money goes
+back all the same, by a refund on the payments screen or by the bank, the order says "money returned,
+ticket already used". If the check-in was a wrong tap, taking it back cancels the ticket.
 
 If a refund comes back after days (a closed account, for example), the tickets stay cancelled, because
 their seats may be sold. The order says "refund came back" and the seller gets an e-mail. Refund the
-same kind of ticket once more on the payments screen, or pay by bank transfer and mark it as done.
+same kind of ticket once more on the payments screen, or pay by bank transfer and mark it as done. Not
+both: the payments screen does not know what was paid by hand and still offers the refund.
 
-A red mark such as "refund failed" or "paid twice" stays on an order until the next refund works or
-somebody picks **Mark as done**.
+A red mark such as "refund failed" or "paid twice" stays on an order until that money has gone back or
+somebody picks **Mark as done**. A refund of another ticket does not take it off. If the buyer is still owed money, the mark says how much. Pay all of it
+before you mark it as done: that amount is noted as paid, and nobody is asked for it again. After a
+refund without a ticket, such as those 5 € for a bad seat, it names none, because only you know what
+that one was for.
 
 ### Overbooked orders
 
 If a payment arrives after its seats went back on sale, the buyer still gets seats if there are any.
 If there are none, the order is marked "overbooked, please refund", the buyer and the seller each
-get an e-mail, and you refund it with one click. Nobody gets a ticket without a seat.
+get an e-mail, and you refund it with one click. Nobody gets a ticket without a seat. If a part of the
+money went back in the provider's own dashboard, return the rest there as well.
+
+The same happens with a payment that arrives after the date has been called off. The order says "please
+refund" then, also when you have pressed **Refund everybody** before.
 
 ## Permissions
 
@@ -219,7 +258,8 @@ Payment data is kept by `statamic-payments` under its own rules.
 ## Limits
 
 - Seats are counted, not numbered. There is no seating plan.
-- One sale per date, one currency per site.
+- One sale per date, one currency per site. After a change of the currency the revenue of earlier sales
+  is shown in the new one.
 - Check-in needs a network connection.
 - Invoices are not part of this package.
 

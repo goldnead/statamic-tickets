@@ -35,9 +35,16 @@ return [
     'status' => [
         'held' => 'Die Zahlung ist noch offen. Die Plätze sind bis :time Uhr reserviert. Diese Seite aktualisiert sich von selbst.',
         'paid' => 'Vielen Dank. Die Karten sind auch per E-Mail unterwegs an :email.',
-        'released' => 'Die Bestellung wurde nicht bezahlt, die Plätze sind wieder frei. Es wurde nichts abgebucht.',
+        'released' => 'Es ist keine Zahlung angekommen, und die Plätze sind wieder frei. Ist eine Überweisung schon unterwegs, bitte nicht neu bestellen: Sobald sie ankommt, gibt es die Karten, wenn noch Plätze frei sind. Sonst wird das Geld erstattet.',
         'overbooked' => 'Die Zahlung kam erst an, als keine Plätze mehr frei waren. Es gibt deshalb keine Karten, und das Geld wird erstattet.',
         'refunded' => 'Die Zahlung kam erst an, als keine Plätze mehr frei waren. Das Geld ist auf dem Weg zurück. Das dauert meistens ein paar Werktage.',
+    ],
+    // Dasselbe, wenn der Termin abgesagt ist.
+    'status_off' => [
+        'held' => 'Diese Bestellung bitte nicht mehr bezahlen. Ist die Zahlung schon unterwegs, wird das Geld erstattet.',
+        'released' => 'Es ist keine Zahlung angekommen. Ist sie schon unterwegs, wird das Geld erstattet.',
+        'overbooked' => 'Es gibt keine Karten, und das Geld wird erstattet.',
+        'refunded' => 'Es gibt keine Karten. Das Geld ist auf dem Weg zurück. Das dauert meistens ein paar Werktage.',
     ],
     'pay' => 'Zur Bezahlung',
     'again' => 'Neu bestellen',
@@ -59,7 +66,7 @@ return [
         'quantity' => 'Mit der Anzahl stimmt etwas nicht.',
         'empty' => 'Es ist noch keine Karte ausgewählt.',
         'too_many' => 'Je Bestellung sind höchstens :max Karten möglich.',
-        'price_changed' => 'Der Preis hat sich gerade geändert. Bitte die Bestellung noch einmal prüfen.',
+        'changed' => 'An dieser Bestellung hat sich gerade etwas geändert. Es wurde nichts abgebucht. Bitte noch einmal prüfen.',
         'still_open' => 'Es gibt noch eine offene Bestellung für diesen Termin, die gerade bezahlt wird.',
         'already_paid' => 'Die vorherige Bestellung für diesen Termin ist schon bezahlt.',
         'checkout' => 'Die Bezahlung lässt sich gerade nicht starten. Es wurde nichts abgebucht. Bitte in ein paar Minuten noch einmal versuchen.',

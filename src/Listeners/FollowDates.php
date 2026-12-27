@@ -44,7 +44,7 @@ class FollowDates
         Order::query()->whereIn('sale_id', $this->sales($date))
             ->whereNotNull('email')
             ->whereHas('tickets', fn ($query) => $query->where('status', TicketStatus::Valid->value))
-            ->eachById(fn (Order $order) => SendNotice::dispatch($order->id, $kind, null, $data));
+            ->eachById(fn (Order $order) => SendNotice::tell($order->id, $kind, $data));
     }
 
     /** @return list<int> */

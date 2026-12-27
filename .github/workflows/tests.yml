@@ -108,6 +108,49 @@ jobs:
           DB_PASSWORD: ''
         run: vendor/bin/pest -c phpunit.mysql.xml --colors=always
 
+  postgres:
+    name: PostgreSQL
+    runs-on: ubuntu-latest
+
+    # Postgres throws where the others look the other way: comparing a uuid
+    # column with something that is none, for example.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: tickets_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd="pg_isready"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: dom, curl, libxml, mbstring, zip, pcntl, pdo, pdo_pgsql, intl, fileinfo, gd
+          coverage: none
+          tools: composer:v2
+
+      - run: composer update --prefer-dist --no-progress --no-interaction
+
+      - name: Run the identical suite against PostgreSQL
+        env:
+          DB_DRIVER: pgsql
+          DB_HOST: 127.0.0.1
+          DB_PORT: '5432'
+          DB_DATABASE: tickets_test
+          DB_USERNAME: postgres
+          DB_PASSWORD: ''
+        run: vendor/bin/pest --colors=always
+
   lint:
     name: lint
     runs-on: ubuntu-latest
