@@ -340,12 +340,15 @@ final class Story
         // Whoever pays by hand pays what the screen says.
         $owed = in_array($problem, ['rest_owed', 'refund_came_back'], true) ? max(0, $this->owed()) : 0;
         $words = (string) app(Refunds::class)->problem($order);
+        // An amount without a ticket may be a goodwill gesture. Then it names none.
+        $isClear = DB::table('payment_refunds')->where('payment_id', $order->payment_id)->whereNull('reversed_at')->whereNull('lines')->doesntExist()
+            || $this->left() - $this->byHand === $this->owed();
 
         if (! app(Refunds::class)->done($order, $order->state())) {
             return "done: {$problem}, not yet";
         }
 
-        test()->assertSame($owed > 0, str_contains($words, Money::display($owed, $order->currency)), "\"{$words}\", and it is {$owed}".$this->tell());
+        test()->assertSame($owed > 0 && $isClear, str_contains($words, Money::display($owed, $order->currency)), "\"{$words}\", and it is {$owed}".$this->tell());
         $this->done[] = $problem;
         $this->byHand += $owed;
 

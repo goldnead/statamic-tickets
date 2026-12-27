@@ -317,6 +317,16 @@ it('takes no amount as paid that was not on the screen', function () {
         ->and(app(Refunds::class)->done($order, $order->fresh()->state()))->toBeTrue();
 });
 
+it('names no amount when only a person can know it', function () {
+    $order = $this->paidOrder($this->sale(), [2]);
+    app(Refunds::class)->cancel($order, [$order->tickets[0]->id]);
+    // For the bad seat of the one who stays, or a part of the money for the one who does not? The provider does not say.
+    app(PaymentRefunds::class)->record($order->payment(), 500, 're_dashboard');
+    app(PaymentRefunds::class)->releaseFailed($order->payment(), $this->provider->refunds[0]);
+
+    expect(app(Refunds::class)->problem($order->fresh()))->toBe(__('tickets::cp.problem.refund_came_back'));
+});
+
 it('is done with an overbooked order whose refund came back and was paid by hand', function () {
     $order = $this->paidOrder($this->sale(), [2]);
     $order->tickets()->update(['status' => TicketStatus::Released]);

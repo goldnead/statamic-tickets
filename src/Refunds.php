@@ -688,10 +688,19 @@ class Refunds
         }
 
         $words = __('tickets::cp.problem.'.$order->problem);
-        // What is on its way must not be sent again by hand.
-        $owed = in_array($order->problem, [self::CAME_BACK, self::REST], true) && ! $this->isAsked($order->payment()) ? $this->outstanding($order) : 0;
+        $owed = in_array($order->problem, [self::CAME_BACK, self::REST], true) ? $this->outstanding($order) : 0;
 
-        return $owed === 0 ? $words : __('tickets::cp.problem_owed', ['problem' => $words, 'amount' => Money::display($owed, $order->currency)]);
+        if ($owed === 0
+            // What is on its way must not be sent again by hand.
+            || $this->isAsked($order->payment())
+            // An amount without a ticket: a part of this, or a goodwill gesture
+            // for one that is still good. Only a person knows.
+            || (DB::table('payment_refunds')->where('payment_id', $order->payment_id)->whereNull('reversed_at')->whereNull('lines')->exists()
+                && $this->paidFor($order->tickets()->getQuery())->exists())) {
+            return $words;
+        }
+
+        return __('tickets::cp.problem_owed', ['problem' => $words, 'amount' => Money::display($owed, $order->currency)]);
     }
 
     /**
