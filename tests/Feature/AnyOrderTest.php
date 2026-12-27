@@ -335,6 +335,12 @@ final class Story
 
         $owed = max(0, $this->owed());
 
+        if ($problem === 'refund_came_back' && $order->status === OrderStatus::Overbooked) {
+            // The rest has never been sent, and the order goes on asking for it.
+            $cameBack = (int) DB::table('payment_refunds')->where('payment_id', $order->payment_id)->whereNotNull('reversed_at')->sum('amount_cent');
+            $owed = min($owed, max(0, $cameBack - $this->byHand));
+        }
+
         if (! app(Refunds::class)->done($order, $order->state())) {
             return "done: {$problem}, not yet";
         }
@@ -438,12 +444,9 @@ function expectMoneyToBeRight(Story $story, string $which): void
     }
 
     if ($order->status !== OrderStatus::Paid) {
-        // Paid by hand, and the seller still has the money the provider sent back.
-        if ($order->status === OrderStatus::Refunded && in_array('refund_came_back', $story->done, true)) {
-            return;
-        }
-
-        test()->assertSame($left > 0 ? OrderStatus::Overbooked : OrderStatus::Refunded, $order->status, $say('Overbooked or not'));
+        test()->assertSame($story->owed() > 0 ? OrderStatus::Overbooked : OrderStatus::Refunded, $order->status, $say('Overbooked or not'));
+        // Payments refunds nothing after a chargeback, so the button is no help and a person has to know.
+        test()->assertSame($story->owed() > 0 && $story->isChargedBack(), in_array('rest_owed', $problems, true), $say('The rest of an overbooked order'));
 
         return;
     }

@@ -445,20 +445,46 @@ it('gives the money of an overbooked order back', function () {
     expect($order->fresh()->status)->toBe(OrderStatus::Refunded);
 });
 
-it('is done with an overbooked order when the bank has taken all of the money back', function () {
+it('is done with an overbooked order when the bank has taken all of the money back', function (int $cent) {
+    $order = $this->paidOrder($this->sale(), [2]);
+    $order->tickets()->update(['status' => TicketStatus::Released]);
+    $order->forceFill(['status' => OrderStatus::Overbooked])->save();
+
+    app(Chargebacks::class)->record($order->payment(), 'chb_1', $cent);
+
+    expect($order->fresh()->status)->toBe(OrderStatus::Refunded)->and($order->fresh()->problem)->toBeNull();
+})->with(['all of it' => 3000, 'it does not say how much' => 0]);
+
+it('asks for the rest of an overbooked order when the bank has taken a part, until the buyer has it', function (bool $isByHand) {
     $order = $this->paidOrder($this->sale(), [2]);
     $order->tickets()->update(['status' => TicketStatus::Released]);
     $order->forceFill(['status' => OrderStatus::Overbooked])->save();
 
     app(Chargebacks::class)->record($order->payment(), 'chb_1', 500);
-    expect($order->fresh()->status)->toBe(OrderStatus::Overbooked);
+    expect($order->fresh()->status)->toBe(OrderStatus::Overbooked)->and($order->fresh()->problem)->toBe('rest_owed');
 
-    app(Refunds::class)->done($order, $order->fresh()->state());
-    expect($order->fresh()->status)->toBe(OrderStatus::Overbooked);
+    $isByHand
+        ? app(Refunds::class)->done($order, $order->fresh()->state())
+        : app(PaymentRefunds::class)->record($order->payment(), 2500, 're_dashboard');
+    $this->artisan('tickets:release');
 
-    DB::table('payment_chargebacks')->update(['amount_cent' => 3000]);
-    app(Refunds::class)->chargedBack($order->payment());
-    expect($order->fresh()->status)->toBe(OrderStatus::Refunded);
+    expect($order->fresh()->status)->toBe(OrderStatus::Refunded)
+        ->and($order->fresh()->problem)->toBeNull()->and($order->fresh()->settled_cent)->toBe($isByHand ? 2500 : 0);
+})->with(['by hand' => true, 'in the dashboard of the provider' => false]);
+
+it('keeps a refund with its ticket when a wrong tap is taken back before the scheduler has seen it', function () {
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [2]);
+    [$unused, $inside] = $order->tickets->all();
+    app(Door::class)->admit($inside);
+    $this->provider->refundsLater = true;
+    // Nobody pays back a ticket somebody is inside on while there is another one.
+    refundOneOnThePaymentsScreen($order);
+
+    app(Door::class)->undo($inside->fresh());
+
+    expect(app(Door::class)->scan($sale, $unused->code)['result'])->toBe('cancelled')
+        ->and(app(Door::class)->scan($sale, $inside->code)['result'])->toBe('ok');
 });
 
 it('follows a full refund from the payments screen', function () {

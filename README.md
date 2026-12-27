@@ -230,7 +230,8 @@ Payment data is kept by `statamic-payments` under its own rules.
 ## Limits
 
 - Seats are counted, not numbered. There is no seating plan.
-- One sale per date, one currency per site.
+- One sale per date, one currency per site. After a change of the currency the revenue of earlier sales
+  is shown in the new one.
 - Check-in needs a network connection.
 - Invoices are not part of this package.
 

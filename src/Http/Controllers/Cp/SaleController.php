@@ -272,9 +272,12 @@ class SaleController extends Controller
     {
         $valid = $order->tickets->where('status', TicketStatus::Valid);
         $isMarked = $order->tickets->whereNotNull('refund_requested_at')->isNotEmpty();
-        $refunded = $order->status === OrderStatus::Refunded
-            ? $order->total_cent
-            : (int) $order->tickets->where('cancel_reason', 'refunded')->sum('price_cent');
+        $refunded = match ($order->status) {
+            OrderStatus::Refunded => $order->total_cent,
+            // Has no tickets to go by, and somebody may pay the rest by hand.
+            OrderStatus::Overbooked => app(Refunds::class)->returned($order),
+            default => (int) $order->tickets->where('cancel_reason', 'refunded')->sum('price_cent'),
+        };
 
         [$label, $color] = match (true) {
             // Takes a day or two with most providers, and nobody has to do anything.

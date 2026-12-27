@@ -30,6 +30,11 @@ Run `php artisan migrate` after the update.
   order form open, they ordered something else than the page said. They are asked to look again now.
 - A second phone at the door that still showed an old check-in could take back a newer one, and the ticket
   let somebody in twice. Only the check-in on the screen is taken back now.
+- Taking a check-in back within a minute after a refund on the payments screen could move the refund from
+  the unused ticket to this one.
+- An overbooked order of which the bank took back a part asked for a refund forever, and the button could
+  not send it. It is marked "bank took back a part, please refund the rest" now, and **Mark as done** ends it.
+- The list says how much of an overbooked order has gone back already.
 - **Send tickets again** could write an old address back into an order that had been corrected or erased
   while the form was open. Nothing is sent now, and you are asked to look again.
 - When somebody came in on the ticket that was chosen in the refund dialog before the dialog was sent, the

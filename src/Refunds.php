@@ -350,6 +350,9 @@ class Refunds
     {
         DB::transaction(function () use ($ticket): void {
             $payment = $this->hold($ticket->order->payment_id);
+            // A refund that names no ticket is for one nobody was inside on.
+            // Settled first, or it would find this one as soon as it is free.
+            $this->closeDoor($payment?->id);
             $this->seats->hold($ticket->sale_id);
             $order = Order::query()->whereKey($ticket->order_id)->lockForUpdate()->firstOrFail();
             $now = Ticket::query()->whereKey($ticket->id)->lockForUpdate()->firstOrFail();
@@ -402,7 +405,8 @@ class Refunds
         }
 
         if ($order->status === OrderStatus::Overbooked) {
-            if ($isFull) {
+            // A part of it may have been paid by hand.
+            if ($this->owed($order, $payment) <= 0) {
                 $this->isRepaid($order);
             }
 
@@ -479,11 +483,14 @@ class Refunds
 
                 $owed = $paid = max(0, $this->owed($order, $payment));
 
-                // Of an overbooked order all of the money is owed, but this mark
-                // was about what came back. The rest has never been sent.
                 if ($order->status === OrderStatus::Overbooked) {
-                    $cameBack = (int) DB::table('payment_refunds')->where('payment_id', $payment->getKey())->whereNotNull('reversed_at')->sum('amount_cent');
-                    $paid = min($owed, max(0, $cameBack - $order->settled_cent));
+                    // All of the money is owed, but this mark was about what
+                    // came back. The rest has never been sent.
+                    if ($problem === self::CAME_BACK) {
+                        $cameBack = (int) DB::table('payment_refunds')->where('payment_id', $payment->getKey())->whereNotNull('reversed_at')->sum('amount_cent');
+                        $paid = min($owed, max(0, $cameBack - $order->settled_cent));
+                    }
+
                     $paid === $owed && $this->isRepaid($order);
                 }
 
@@ -611,16 +618,10 @@ class Refunds
     public function chargedBack(Payment $payment): void
     {
         $this->withOrderOf($payment, function (Order $order) use ($payment): void {
-            $isAllGone = $this->left($payment) <= 0;
-
             if (! $this->paysFor($payment, $order)) {
                 $this->settlePaidTwice($order);
 
                 return;
-            }
-
-            if ($order->status === OrderStatus::Overbooked && $isAllGone) {
-                $this->isRepaid($order);
             }
 
             $this->void($order, $order->validTickets()->pluck('id')->all(), self::BANK);
@@ -628,16 +629,18 @@ class Refunds
     }
 
     /**
-     * A bank can take back a part. The tickets are gone then, and the seller
-     * still has the rest. Payments refunds nothing after a chargeback, so a
-     * person has to.
+     * A bank can take back a part. The tickets are gone then, or there have
+     * never been any, and the seller still has the rest. Payments refunds
+     * nothing after a chargeback, so a person has to.
      *
      * Worked out from the money and the tickets as they are now, every time one
      * of the two changes.
      */
     private function balance(Order $order, Payment $payment): void
     {
-        if (! $this->isChargedBack($payment) || $order->status !== OrderStatus::Paid || ! $this->paysFor($payment, $order)) {
+        $isOverbooked = $order->status === OrderStatus::Overbooked;
+
+        if (! $this->isChargedBack($payment) || (! $isOverbooked && $order->status !== OrderStatus::Paid) || ! $this->paysFor($payment, $order)) {
             return;
         }
 
@@ -646,9 +649,16 @@ class Refunds
         $order->tickets()->where('cancel_reason', self::CAME_BACK)->update(['cancel_reason' => self::BANK]);
         $order->settle('refund_failed', self::CAME_BACK);
 
+        // A bank that does not say how much has taken all of it, as far as anybody knows.
+        $isOwed = $this->taken($payment) > 0 && $this->owed($order, $payment) > 0;
+
+        if ($isOverbooked && ! $isOwed) {
+            $this->isRepaid($order);
+        }
+
         // While a refund is under way nobody knows the rest, and what is on its
         // way must not be sent again by hand. recover() looks again.
-        ! $this->isAsked($payment) && $this->taken($payment) > 0 && $this->owed($order, $payment) > 0
+        $isOwed && ! $this->isAsked($payment)
             ? $order->flag(self::REST)
             : $order->settle(self::REST);
     }
@@ -757,6 +767,14 @@ class Refunds
         return (int) DB::table('payment_chargebacks')->where('payment_id', $payment->getKey())->sum('amount_cent');
     }
 
+    /** What the buyer of an overbooked order has back by now, whoever sent it. */
+    public function returned(Order $order): int
+    {
+        $payment = $order->payment();
+
+        return $payment === null ? 0 : $payment->amount_cent - $this->left($payment) + $order->settled_cent;
+    }
+
     /** What the seller still has of a payment. */
     private function left(Payment $payment): int
     {
@@ -767,7 +785,7 @@ class Refunds
     private function isRepaid(Order $order): void
     {
         $order->forceFill(['status' => OrderStatus::Refunded])->save();
-        $order->settle('refund_failed', self::CAME_BACK);
+        $order->settle('refund_failed', self::CAME_BACK, self::REST);
     }
 
     /**

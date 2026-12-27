@@ -97,6 +97,9 @@ it('sells only what was on the screen, from whom, and for how much', function (C
     'the currency' => [fn () => config(['statamic-payments.currency' => 'CHF'])],
     'the seller' => [fn ($sale) => $sale->update(['seller_id' => $this->seller(['name' => 'Anderer Chor'])->id])],
     'the date' => [fn ($sale) => $sale->occurrence->reschedule($sale->occurrence->starts_at->addDay())],
+    'the clock' => [fn ($sale) => $sale->occurrence->event->update(['timezone' => 'Europe/London'])],
+    'the time of day' => [fn ($sale) => $sale->occurrence->update(['all_day' => true])],
+    'the note' => [fn ($sale) => $sale->update(['note' => 'Nur Stehplätze'])],
 ]);
 
 it('refuses what cannot be bought', function (array $change, array $wanted, string $reason) {

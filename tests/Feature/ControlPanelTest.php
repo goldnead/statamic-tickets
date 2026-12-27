@@ -6,6 +6,7 @@ use Goldnead\StatamicPayments\Support\Money;
 use Goldnead\StatamicPayments\Support\Refunds as PaymentRefunds;
 use Goldnead\Tickets\Door;
 use Goldnead\Tickets\Enums\OrderStatus;
+use Goldnead\Tickets\Enums\TicketStatus;
 use Goldnead\Tickets\Mail\TicketsMail;
 use Goldnead\Tickets\Models\Order;
 use Goldnead\Tickets\Models\Sale;
@@ -91,6 +92,23 @@ it('lists orders and says how much went back', function () {
     expect($list())->toHaveCount(1)
         ->and($list()[0]['refunded'])->toContain('9')->and($list()[0]['tickets'])->toBe('1 × Normalpreis')
         ->and($list('gerda'))->toHaveCount(1)->and($list(strtolower($order->number())))->toHaveCount(1)->and($list('niemand'))->toBe([]);
+});
+
+it('says how much of an overbooked order has gone back', function () {
+    $this->signIn();
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [2]);
+    $order->tickets()->update(['status' => TicketStatus::Released]);
+    $order->forceFill(['status' => OrderStatus::Overbooked])->save();
+    $refunded = fn () => $this->getJson(cp_route('tickets.show', ['ticketSale' => $sale->id]))->assertOk()->json('data.0.refunded');
+    expect($refunded())->toBeNull();
+
+    refundOneOnThePaymentsScreen($order);
+    expect($refunded())->toBe(__('tickets::cp.refunded', ['amount' => Money::display(1500, 'EUR')]));
+
+    // And the bank takes a part of the rest.
+    app(Chargebacks::class)->record($order->payment(), 'chb_1', 500);
+    expect($refunded())->toBe(__('tickets::cp.refunded', ['amount' => Money::display(2000, 'EUR')]));
 });
 
 it('shows a refund that takes its time, and a problem until somebody has dealt with it', function () {
