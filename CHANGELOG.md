@@ -23,11 +23,22 @@ Run `php artisan migrate` after the update.
 - A ticket somebody has come in on stays valid when its money goes back, and its seat is not sold
   again. The order is marked "money returned, ticket already used". Taking the check-in back cancels
   the ticket.
+- Once a date has been called off, nobody is checked in any more. The check-in link still takes a check-in
+  back. **Refund everybody** says how many tickets it leaves out because somebody has come in on them.
+- Whether a ticket has been sent is noted on the ticket and no longer on the order.
 - The order form sends `seen` instead of `total`: a fingerprint of the seller, the date, the tickets, the
   prices and the currency on the page. A published copy of `order-form.blade.php` needs that field.
 
 ### Fixed
 
+- The page of an order still showed the entry codes after the date had been called off. The door let people
+  in on them, and **Refund everybody** then left those tickets out.
+- A ticket whose refund was under way while the e-mail with the tickets went out, and failed later, was
+  never sent, and the order did not say so.
+- The mark for tickets that were not sent also stood on orders with nothing left to send.
+- The e-mail about a date that has been called off promised a refund for free tickets as well, and when the
+  money was back already. The one about a refund that failed said that the tickets are good again, also when
+  their date had been called off.
 - When the seller, the date, the currency or the price of a single ticket changed while somebody had the
   order form open, they ordered something else than the page said. They are asked to look again now.
 - A second phone at the door that still showed an old check-in could take back a newer one, and the ticket

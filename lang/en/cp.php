@@ -177,9 +177,10 @@ return [
     'refund_all_confirm' => 'One order will be cancelled and the money sent back. This cannot be undone.|:count orders will be cancelled and the money sent back. This cannot be undone.',
     'refunds_started' => 'One refund is under way.|:count refunds are under way.',
     'refunds_waiting' => 'One order has to wait, because an earlier refund of it is not through yet. Please press the button again in a few days.|:count orders have to wait, because an earlier refund of them is not through yet. Please press the button again in a few days.',
+    'refunds_used' => 'One ticket has been checked in and is not refunded. If that money is to go back as well, refund it on the payments screen.|:count tickets have been checked in and are not refunded. If that money is to go back as well, refund them on the payments screen.',
     'refund' => [
         'not_possible' => 'This order cannot be refunded from here. Please check with the payment provider.',
-        'refused' => 'The refund did not go through, no money has moved. The tickets stay valid. The payment provider knows why.',
+        'refused' => 'The refund did not go through, no money has moved and nothing has been cancelled. The payment provider knows why.',
         'changed' => 'One of these tickets has been used or cancelled in the meantime. Nothing was refunded. Please choose again.',
         'under_way' => 'A refund of this order is under way already. The next one is possible as soon as it is done.',
         'unclear' => 'It is unclear whether the refund went through. The tickets are blocked. Please check with the payment provider before trying again.',

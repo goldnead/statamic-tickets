@@ -67,7 +67,7 @@ class SendNotice implements ShouldQueue
         // The queue can be late, and somebody quicker. What is not true any
         // more is not sent: nobody is asked for money that is back, on its way,
         // or has been seen to.
-        if ($kind === 'moved' || $isForSeller) {
+        if ($kind === 'moved' || $kind === 'called_off' || $isForSeller) {
             $refunds->closeDoor($order->payment_id);
             $order->refresh();
         }
@@ -95,7 +95,16 @@ class SendNotice implements ShouldQueue
             $data['all_valid'] = $order->validTickets()->count() === $order->goodTickets()->count();
         }
 
-        if ($kind === 'refunded' && DB::table('payment_refunds')->where('id', $data['refund_id'] ?? 0)->whereNotNull('reversed_at')->exists()) {
+        if ($kind === 'called_off') {
+            // Not for free tickets, or when the money is back already. Whoever
+            // has been checked in is not refunded along with everybody.
+            $data['is_owed'] = $order->validTickets()->where('price_cent', '>', 0)
+                ->whereNull('cancel_reason')->whereNull('checked_in_at')->exists();
+        }
+
+        if ($kind === 'refunded' && DB::table('payment_refunds')->where('payment_id', $order->payment_id)->whereNotNull('reversed_at')
+            // Version 0.2.0 did not say which one it was about.
+            ->when($data['refund_id'] ?? null, fn ($query, $id) => $query->where('id', $id))->exists()) {
             // The money has come back. The tickets are gone all the same.
             $kind = 'cancelled';
         }

@@ -35,7 +35,6 @@ use Illuminate\Support\Str;
  * @property string $currency
  * @property Carbon|null $expires_at
  * @property Carbon|null $paid_at
- * @property Carbon|null $mailed_at
  * @property Carbon|null $erased_at
  * @property Carbon|null $created_at
  * @property Sale $sale
@@ -53,7 +52,6 @@ class Order extends Model
         'settled_cent' => 'integer',
         'expires_at' => 'datetime',
         'paid_at' => 'datetime',
-        'mailed_at' => 'datetime',
         'erased_at' => 'datetime',
     ];
 
@@ -73,7 +71,8 @@ class Order extends Model
     /** @return HasMany<Ticket, $this> */
     public function tickets(): HasMany
     {
-        return $this->hasMany(Ticket::class)->orderBy('id');
+        // Every ticket asks for its date, and a page has hundreds.
+        return $this->hasMany(Ticket::class)->chaperone('order')->orderBy('id');
     }
 
     /** @return HasMany<Ticket, $this> */

@@ -64,6 +64,10 @@ Send the check-in link to whoever stands there. It needs no app and no login. Gu
 camera or by name. The link works until a day after the date. If it reaches the wrong person, create
 a new one on the sale's screen and the old one stops working.
 
+Once the date has been called off, nobody is checked in any more. Whoever was checked in before that is
+left out of **Refund everybody**. If that money is to go back as well, take the check-in back at the
+door, or refund the ticket on the payments screen.
+
 The phone needs a network connection. For a hall without one, print the guest list beforehand
 (**⋯ → Guest list as CSV**).
 

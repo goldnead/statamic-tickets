@@ -22,7 +22,8 @@ return [
     ],
     'called_off' => [
         'subject' => 'Abgesagt: :event',
-        'body' => ':event am :when findet nicht statt. Um die Erstattung kümmert sich :seller. Sobald das Geld unterwegs ist, kommt noch eine E-Mail.',
+        'body' => ':event am :when findet nicht statt. :refund',
+        'refund' => 'Um die Erstattung kümmert sich :seller. Sobald das Geld unterwegs ist, kommt noch eine E-Mail.',
     ],
     'refunded' => [
         'subject' => 'Erstattung für :event',
@@ -42,7 +43,8 @@ return [
     ],
     'refund_failed_seller' => [
         'subject' => 'Erstattung fehlgeschlagen: Bestellung :number für :event',
-        'body' => 'eine Erstattung für die Bestellung :number von :name ging nicht durch. Betroffen: :tickets. Dafür ist kein Geld geflossen. Was noch nicht benutzt ist, gilt für :event am :when wieder. Bitte im Control Panel noch einmal erstatten, sobald für diese Bestellung keine andere Erstattung läuft: an der Bestellung, oder unter Zahlungen, wenn die Karte schon benutzt ist. Warum es nicht ging, sagt der Zahlungsanbieter.',
+        'body' => 'eine Erstattung für die Bestellung :number von :name ging nicht durch. Betroffen: :tickets. Dafür ist kein Geld geflossen. :good_again Bitte im Control Panel noch einmal erstatten, sobald für diese Bestellung keine andere Erstattung läuft: an der Bestellung, oder unter Zahlungen, wenn die Karte schon benutzt ist. Warum es nicht ging, sagt der Zahlungsanbieter.',
+        'good_again' => 'Was noch nicht benutzt ist, gilt für :event am :when wieder.',
     ],
     'refund_came_back_seller' => [
         'subject' => 'Erstattung kam zurück: Bestellung :number für :event',

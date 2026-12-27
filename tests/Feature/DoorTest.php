@@ -1,6 +1,7 @@
 <?php
 
 use Goldnead\Tickets\Door;
+use Goldnead\Tickets\Refunds;
 
 beforeEach(function () {
     $this->concert = $this->sale();
@@ -78,6 +79,26 @@ it('takes back only the check-in that was on the screen', function () {
     $post('scan', ['code' => $this->code])->assertJson(['result' => 'ok']);
     app(Door::class)->undo($loaded);
     $post('scan', ['code' => $this->code])->assertJson(['result' => 'used']);
+});
+
+it('lets nobody in once the date has been called off, and still takes a check-in back', function () {
+    $post = fn (string $what, array $data) => $this->postJson($this->concert->doorUrl('tickets.door.'.$what), $data)->assertOk();
+    [$inside, $outside] = $this->guest->tickets->all();
+    $post('scan', ['code' => $inside->code])->assertJson(['result' => 'ok']);
+
+    $this->concert->occurrence->cancel();
+
+    $post('scan', ['code' => $outside->code])->assertJson(['result' => 'cancelled', 'count' => ['in' => 1]]);
+    $post('admit', ['ticket' => $outside->id])->assertJson(['result' => 'cancelled', 'count' => ['in' => 1]]);
+    $this->get($this->concert->doorUrl())->assertOk()->assertSee(__('tickets::public.cancelled'));
+
+    // The button of the one inside still works, or nobody could refund that ticket with the others.
+    $found = collect($post('search', ['term' => 'gerda'])->json('tickets'))->keyBy('id');
+    expect($found[$inside->id]['admits'])->toBeTrue()->and($found[$outside->id]['admits'])->toBeFalse();
+    $post('undo', ['ticket' => $inside->id, 'since' => $found[$inside->id]['since']])->assertJson(['result' => 'undone']);
+
+    app(Refunds::class)->cancel($this->guest->fresh());
+    expect($this->guest->validTickets()->count())->toBe(0);
 });
 
 it('opens to the current link only', function () {

@@ -48,6 +48,7 @@
         <div>
             <h1>{{ $sale->title() }}</h1>
             <p>{{ $sale->when() }}</p>
+            @if ($sale->occurrence->isCancelled())<p><strong>{{ __('tickets::public.cancelled') }}</strong></p>@endif
         </div>
         <div id="count" aria-live="polite"><span>{{ $count['in'] }} / {{ $count['all'] }}</span><small>{{ __('tickets::public.door.inside') }}</small></div>
     </header>

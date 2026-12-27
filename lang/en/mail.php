@@ -21,7 +21,8 @@ return [
     ],
     'called_off' => [
         'subject' => 'Cancelled: :event',
-        'body' => ':event on :when will not take place. :seller takes care of the refund. There will be another e-mail once the money is on its way.',
+        'body' => ':event on :when will not take place. :refund',
+        'refund' => ':seller takes care of the refund. There will be another e-mail once the money is on its way.',
     ],
     'refunded' => [
         'subject' => 'Refund for :event',
@@ -37,11 +38,12 @@ return [
     ],
     'overbooked' => [
         'subject' => 'No seats left: :event',
-        'body' => 'the payment for :event arrived when no seats were left. Unfortunately there are no tickets. :seller will refund the amount of :total.',
+        'body' => 'the payment for :event arrived when no seats were left. Unfortunately there are no tickets. The amount of :total is refunded by :seller.',
     ],
     'refund_failed_seller' => [
         'subject' => 'Refund failed: order :number for :event',
-        'body' => 'a refund of order :number by :name did not go through. It was for: :tickets. No money has moved for that. What has not been used yet is good for :event on :when again. Please refund it once more in the Control Panel, as soon as no other refund of this order is under way: on the order, or on the payments screen for a ticket that has been used. The payment provider knows why it failed.',
+        'body' => 'a refund of order :number by :name did not go through. It was for: :tickets. No money has moved for that. :good_again Please refund it once more in the Control Panel, as soon as no other refund of this order is under way: on the order, or on the payments screen for a ticket that has been used. The payment provider knows why it failed.',
+        'good_again' => 'What has not been used yet is good for :event on :when again.',
     ],
     'refund_came_back_seller' => [
         'subject' => 'Refund came back: order :number for :event',

@@ -189,9 +189,15 @@ class SaleController extends Controller
             ->partition(fn (Order $order) => $refunds->hasToWait($order));
         $orders->each(fn (Order $order) => RefundOrder::dispatch($order->id));
 
+        // Called off with people inside. Whether they get their money back as
+        // well is for the seller to say.
+        $used = $sale->tickets()->where('status', TicketStatus::Valid->value)->where('price_cent', '>', 0)
+            ->whereNotNull('checked_in_at')->whereNull('cancel_reason')->whereNull('refund_requested_at')->count();
+
         return back()->with('success', implode(' ', array_filter([
             $orders->isEmpty() ? null : trans_choice('tickets::cp.refunds_started', $orders->count()),
             $waiting->isEmpty() ? null : trans_choice('tickets::cp.refunds_waiting', $waiting->count()),
+            $used === 0 ? null : trans_choice('tickets::cp.refunds_used', $used),
         ])));
     }
 
@@ -306,8 +312,9 @@ class SaleController extends Controller
             'status' => $label,
             'color' => $color,
             'problem' => app(Refunds::class)->problem($order),
-            'not_mailed' => $order->status === OrderStatus::Paid && $order->mailed_at === null && $order->email !== null && $valid->isNotEmpty()
-                && ! $order->sale->occurrence->isCancelled(),
+            // Only where "Send tickets again" helps.
+            'not_mailed' => $order->status === OrderStatus::Paid && $order->email !== null
+                && $valid->contains(fn (Ticket $ticket) => $ticket->mailed_at === null && $ticket->isGood()),
             'url' => $order->url(),
         ];
     }

@@ -40,6 +40,11 @@ class Door
         $admitted = DB::transaction(function () use ($ticket): bool {
             $this->refunds->closeDoor($ticket->order->payment_id);
 
+            // "Refund everybody" leaves out whoever has been checked in.
+            if ($ticket->order->sale->occurrence->isCancelled()) {
+                return false;
+            }
+
             // Two phones at two doors, one ticket: the database lets one of them win.
             return Ticket::query()->whereKey($ticket->id)
                 ->where('status', TicketStatus::Valid->value)

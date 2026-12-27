@@ -3,15 +3,18 @@
 namespace Goldnead\Tickets\Mail;
 
 use Goldnead\Tickets\Models\Order;
+use Goldnead\Tickets\Models\Ticket;
 use Illuminate\Mail\Mailable;
 use Illuminate\Mail\Mailables\Address;
 use Illuminate\Mail\Mailables\Content;
 use Illuminate\Mail\Mailables\Envelope;
+use Illuminate\Support\Collection;
 
 /** The tickets themselves, with a code for each. Works without a network at the door. */
 class TicketsMail extends Mailable
 {
-    public function __construct(public Order $order) {}
+    /** @param Collection<int, Ticket> $tickets */
+    public function __construct(public Order $order, public Collection $tickets) {}
 
     public function envelope(): Envelope
     {
@@ -31,7 +34,7 @@ class TicketsMail extends Mailable
             'sale' => $this->order->sale,
             'seller' => $this->order->sale->seller,
             'name' => $this->order->name,
-            'tickets' => $this->order->goodTickets(),
+            'tickets' => $this->tickets,
         ]);
     }
 }

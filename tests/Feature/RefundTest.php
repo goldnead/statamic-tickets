@@ -444,11 +444,13 @@ it('lets nobody pay by hand while the provider is being asked for the same money
         ->and($order->fresh()->status)->toBe(OrderStatus::Refunded);
 });
 
-it('promises the buyer no money that has come back in the meantime', function () {
+it('promises the buyer no money that has come back in the meantime', function (bool $isFromVersion020) {
     $order = $this->paidOrder($this->sale(), [1]);
     Bus::fake([SendNotice::class]);
     app(Refunds::class)->cancel($order);
     $notice = Bus::dispatched(SendNotice::class)->sole();
+    // It did not say which refund it was about.
+    ! $isFromVersion020 || $notice->data = ['count' => 1];
     $kinds = function () use ($notice): array {
         Mail::fake();
         app()->call([$notice, 'handle']);
@@ -461,7 +463,7 @@ it('promises the buyer no money that has come back in the meantime', function ()
 
     // The ticket is gone all the same.
     expect($kinds())->toBe(['cancelled']);
-});
+})->with(['queued by this version' => false, 'queued before the update' => true]);
 
 it('tells the seller which tickets stay cancelled when a refund comes back', function (bool $isGoodwill) {
     $order = $this->paidOrder($this->sale(), [2]);

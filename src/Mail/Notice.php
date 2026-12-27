@@ -63,6 +63,9 @@ class Notice extends Mailable
             $words['previous'] = $sale->when(CarbonImmutable::parse((string) $words['previous']));
         }
 
+        // A sentence that is not true for everybody, or an empty one.
+        $only = fn (bool $isTrue, string $key, array $with = []): string => $isTrue ? __('tickets::mail.'.$key, $with) : '';
+
         return $words + [
             'name' => $this->order->name ?? '',
             'event' => $sale->title(),
@@ -72,8 +75,10 @@ class Notice extends Mailable
             'total' => isset($words['owed_cent']) ? Money::display((int) $words['owed_cent'], $this->order->currency) : $this->order->total(),
             'seller' => $sale->seller->name,
             'valid' => __('tickets::mail.moved.'.(($words['all_valid'] ?? true) ? 'valid' : 'some_valid')),
+            'refund' => $only($words['is_owed'] ?? false, 'called_off.refund', ['seller' => $sale->seller->name]),
+            'good_again' => $only(! $sale->occurrence->isCancelled(), 'refund_failed_seller.good_again', ['event' => $sale->title(), 'when' => $sale->when()]),
             // None when the refund was for no ticket, or for an order that never got any.
-            'cancelled' => ($words['tickets'] ?? '') === '' ? '' : __('tickets::mail.refund_came_back_seller.cancelled', ['tickets' => $words['tickets']]),
+            'cancelled' => $only(($words['tickets'] ?? '') !== '', 'refund_came_back_seller.cancelled', ['tickets' => $words['tickets'] ?? '']),
         ];
     }
 }

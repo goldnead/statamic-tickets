@@ -5,9 +5,11 @@ use Goldnead\StatamicPayments\Events\PaymentPaid;
 use Goldnead\StatamicPayments\Support\Chargebacks;
 use Goldnead\StatamicPayments\Support\Money;
 use Goldnead\StatamicPayments\Support\Refunds as PaymentRefunds;
+use Goldnead\Tickets\Actions\ResendTickets;
 use Goldnead\Tickets\Door;
 use Goldnead\Tickets\Enums\OrderStatus;
 use Goldnead\Tickets\Enums\TicketStatus;
+use Goldnead\Tickets\Jobs\SendTickets;
 use Goldnead\Tickets\Mail\TicketsMail;
 use Goldnead\Tickets\Models\Order;
 use Goldnead\Tickets\Models\Sale;
@@ -319,7 +321,7 @@ it('hands out no code that is refused at the door', function (bool $isUsed, Clos
 it('says so when there is nothing left to send', function () {
     $this->signIn();
     $order = $this->paidOrder($this->sale(), [1]);
-    $mailedAt = $order->mailed_at;
+    $mailedAt = $order->tickets[0]->mailed_at;
     $this->provider->refundsLater = true;
     refundOneOnThePaymentsScreen($order);
     Mail::fake();
@@ -330,7 +332,46 @@ it('says so when there is nothing left to send', function () {
     ])->assertOk()->assertJsonPath('success', false)->assertJsonPath('message', __('tickets::cp.action.resend_changed', ['orders' => $order->number()]));
 
     Mail::assertNothingSent();
-    expect($order->fresh()->mailed_at)->toEqual($mailedAt)->and(__('tickets::cp.action.resend_changed'))->not->toContain('tickets::');
+    expect($order->tickets[0]->fresh()->mailed_at)->not->toBeNull()->toEqual($mailedAt)
+        ->and(__('tickets::cp.action.resend_changed'))->not->toContain('tickets::');
+});
+
+it('says that a ticket was not sent when it is good again after the e-mail went out without it', function () {
+    $this->signIn();
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [2]);
+    [$sent, $left] = $order->tickets->all();
+    $order->tickets()->update(['mailed_at' => null]);
+    $isMissing = fn (): bool => $this->getJson(cp_route('tickets.show', ['ticketSale' => $sale->id]))->assertOk()->json('data.0.not_mailed');
+    $isOffered = fn (): bool => app(ResendTickets::class)->visibleTo($order->fresh());
+
+    // The first e-mail is still waiting when one of the two is on its way back.
+    $this->provider->refundsLater = true;
+    app(Refunds::class)->cancel($order->fresh(), [$left->id]);
+    expect($isMissing())->toBeTrue();
+    dispatch_sync(new SendTickets($order->id));
+    expect($isMissing())->toBeFalse();
+
+    $this->travel(1)->days();
+    $this->provider->settleRefund(failed: true);
+    $this->artisan('tickets:refunds');
+    $this->artisan('tickets:release');
+    expect($left->fresh()->isGood())->toBeTrue()->and($isMissing())->toBeTrue()->and($isOffered())->toBeTrue();
+
+    dispatch_sync(new SendTickets($order->id));
+    expect($isMissing())->toBeFalse();
+});
+
+it('does not ask for an e-mail that has nothing to send', function () {
+    $this->signIn();
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [1]);
+    $order->tickets()->update(['mailed_at' => null]);
+    $this->provider->refundsLater = true;
+    app(Refunds::class)->cancel($order->fresh());
+
+    expect($this->getJson(cp_route('tickets.show', ['ticketSale' => $sale->id]))->assertOk()->json('data.0.not_mailed'))->toBeFalse()
+        ->and(app(ResendTickets::class)->visibleTo($order->fresh()))->toBeFalse();
 });
 
 it('sends the tickets again to a corrected address', function () {
@@ -364,6 +405,21 @@ it('sends no ticket to an address that was corrected or erased while the form wa
     'corrected' => [fn ($order) => $order->update(['email' => 'right@example.test']), 'right@example.test'],
     'erased' => [fn ($order) => Order::forget(Order::query()->whereKey($order->id)), null],
 ]);
+
+it('says whose money stays when everybody is refunded', function () {
+    $this->signIn();
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [2]);
+    app(Door::class)->admit($order->tickets[0]);
+    $sale->occurrence->cancel();
+
+    $this->post(cp_route('tickets.refund', ['ticketSale' => $sale->id]))
+        ->assertSessionHas('success', trans_choice('tickets::cp.refunds_started', 1).' '.trans_choice('tickets::cp.refunds_used', 1));
+
+    expect($order->validTickets()->pluck('id')->all())->toBe([$order->tickets[0]->id])
+        ->and(array_column($this->provider->refunds, 'amount'))->toBe([1500])
+        ->and(__('tickets::cp.refunds_used'))->not->toContain('tickets::');
+});
 
 it('refunds everybody, but only when the date is called off', function () {
     $this->signIn();

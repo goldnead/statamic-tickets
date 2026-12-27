@@ -1,6 +1,7 @@
 <?php
 
 use Goldnead\StatamicPayments\Models\Payment;
+use Goldnead\StatamicPayments\Support\Chargebacks;
 use Goldnead\Tickets\Actions\ResendTickets;
 use Goldnead\Tickets\Enums\OrderStatus;
 use Goldnead\Tickets\Integrations\PersonalData;
@@ -49,10 +50,11 @@ it('sends no entry codes for a date that has been called off', function () {
     $this->signIn();
     $sale = $this->sale();
     $order = $this->paidOrder($sale, [1]);
-    $order->forceFill(['mailed_at' => null])->save();
+    $order->tickets()->update(['mailed_at' => null]);
     $isMissing = fn (): bool => $this->getJson(cp_route('tickets.show', ['ticketSale' => $sale->id]))->assertOk()->json('data.0.not_mailed');
     $isOffered = fn (): bool => app(ResendTickets::class)->visibleTo($order->fresh());
     expect($isMissing())->toBeTrue()->and($isOffered())->toBeTrue();
+    $this->get($order->url())->assertOk()->assertSee('<svg', false)->assertSee(__('tickets::public.show_codes'));
 
     // The e-mail with the tickets is still waiting, and nobody has been refunded yet.
     $sale->occurrence->cancel();
@@ -61,7 +63,50 @@ it('sends no entry codes for a date that has been called off', function () {
 
     Mail::assertNothingSent();
     expect($isMissing())->toBeFalse()->and($isOffered())->toBeFalse();
+    // Neither does the page of the order.
+    $this->get($order->url())->assertOk()->assertSee(__('tickets::public.cancelled'))
+        ->assertDontSee('<svg', false)->assertDontSee(__('tickets::public.show_codes'))->assertDontSee(__('tickets::public.print'));
 });
+
+it('promises a refund with the news only to somebody who is waiting for one', function (int $cent, ?Closure $meanwhile, bool $isPromised) {
+    $sale = $this->sale([], [['name' => 'Normalpreis', 'price_cent' => $cent]]);
+    $cent === 0 ? $this->order($sale, [2]) : $this->paidOrder($sale, [2]);
+    $order = $this->lastOrder();
+    $sale->occurrence->cancel();
+    $meanwhile?->call($this, $order->fresh());
+    Mail::fake();
+
+    // The queue was late, or the mail server down.
+    dispatch_sync(new SendNotice($order->id, 'called_off'));
+
+    Mail::assertSent(Notice::class, 1);
+    Mail::assertSent(Notice::class, function (Notice $mail) use ($sale, $isPromised): bool {
+        $text = $mail->content()->with['text'];
+
+        return str_contains($text, 'will not take place') && ! str_contains($text, ':refund')
+            && str_contains($text, __('tickets::mail.called_off.refund', ['seller' => $sale->seller->name])) === $isPromised;
+    });
+})->with([
+    'paid' => [1500, null, true],
+    'free' => [0, null, false],
+    'one of two refunded' => [1500, fn (Order $order) => app(Refunds::class)->cancel($order, [$order->tickets[0]->id]), true],
+    'all of it refunded' => [1500, fn (Order $order) => app(Refunds::class)->cancel($order), false],
+    'taken back by the bank' => [1500, fn (Order $order) => app(Chargebacks::class)->record($order->payment(), 'chb_1'), false],
+]);
+
+it('calls no ticket good again after a failed refund when its date has been called off', function (bool $isCalledOff) {
+    $order = $this->paidOrder($this->sale(), [1]);
+    $isCalledOff && $order->sale->occurrence->cancel();
+    Mail::fake();
+    $this->provider->refundFails = 'rejected';
+    rescue(fn () => app(Refunds::class)->cancel($order->fresh()), report: false);
+    $order->fresh()->problem === 'refund_failed' || $this->fail('The refund went through.');
+    dispatch_sync(new SendNotice($order->id, 'refund_failed_seller'));
+
+    Mail::assertSent(Notice::class, fn (Notice $mail) => $mail->kind === 'refund_failed_seller'
+        && str_contains($mail->content()->with['text'], 'Please refund it once more')
+        && str_contains($mail->content()->with['text'], 'is good for') !== $isCalledOff);
+})->with(['called off' => true, 'takes place' => false]);
 
 it('tells everybody when the date moves, with the old time and the new one', function () {
     Mail::fake();

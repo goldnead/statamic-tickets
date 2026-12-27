@@ -51,7 +51,7 @@ it('sells tickets from the choice to the e-mail', function () {
 
     expect($order->fresh()->status)->toBe(OrderStatus::Paid)
         ->and($order->validTickets()->count())->toBe(3)
-        ->and($order->fresh()->mailed_at)->not->toBeNull();
+        ->and($order->validTickets()->whereNull('mailed_at')->count())->toBe(0);
     Mail::assertSent(TicketsMail::class, fn (TicketsMail $mail) => $mail->hasTo('gerda@example.test') && $mail->hasReplyTo('chor@example.test'));
     $this->get($order->url())->assertOk()->assertSee('<svg', false);
 
@@ -356,12 +356,12 @@ it('keeps the sale when the e-mail cannot be sent', function () {
 
     $order = $this->paidOrder($sale, [1]);
 
-    expect($order->status)->toBe(OrderStatus::Paid)->and($order->mailed_at)->toBeNull();
+    expect($order->status)->toBe(OrderStatus::Paid)->and($order->tickets[0]->mailed_at)->toBeNull();
 });
 
 it('does not take the tickets as sent to an address that was corrected meanwhile', function () {
     $order = $this->paidOrder($this->sale(), [1]);
-    $order->forceFill(['mailed_at' => null])->save();
+    $order->tickets()->update(['mailed_at' => null]);
     $this->mock(BrandMailer::class)->shouldReceive('send')->once()->andReturnUsing(function () use ($order): bool {
         // The mail server takes its time.
         $order->update(['email' => 'right@example.test']);
@@ -371,7 +371,7 @@ it('does not take the tickets as sent to an address that was corrected meanwhile
 
     dispatch_sync(new SendTickets($order->id));
 
-    expect($order->fresh()->only('email', 'mailed_at'))->toBe(['email' => 'right@example.test', 'mailed_at' => null]);
+    expect($order->fresh()->email)->toBe('right@example.test')->and($order->tickets()->value('mailed_at'))->toBeNull();
 });
 
 it('sells a ticket at no other till of the site', function () {
