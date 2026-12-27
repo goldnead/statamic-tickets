@@ -19,6 +19,7 @@ Run `php artisan migrate` after the update.
 - **Mark as done** names the problem it is about. If anything has happened to the order in the meantime,
   or a refund is still under way, nothing is marked, and you are asked to look again.
 - When the buyer is still owed money, the red mark says how much. **Mark as done** takes that amount as paid.
+  It is not on offer while a refund is open that decides about it, and it names every order it is for.
 - A ticket somebody has come in on stays valid when its money goes back, and its seat is not sold
   again. The order is marked "money returned, ticket already used". Taking the check-in back cancels
   the ticket.
@@ -37,6 +38,9 @@ Run `php artisan migrate` after the update.
   not send it. It is marked "bank took back a part, please refund the rest" now, and **Mark as done** ends it.
 - The list only counted refunded tickets. It says how much of an order has gone back now, also when it was
   overbooked, when the bank took the money, or when somebody paid by hand.
+- The list said "paid" while a refund was under way for a ticket that had been cancelled before, or for the
+  second of two payments. It said "overbooked, please refund" when nobody knew whether that refund had gone
+  through. It says "refund under way" or "refund unclear" now, so that nobody pays by hand as well.
 - When the bank had taken back a part of a payment before the order turned out to be overbooked, the e-mails
   still promised the buyer, and asked of the seller, the whole amount.
 - When the bank took back a second payment without saying how much, the order stayed "paid twice".

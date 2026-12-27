@@ -468,20 +468,11 @@ class Refunds
             $order = Order::query()->whereKey($order->id)->lockForUpdate()->firstOrFail();
             $problem = $order->problem;
 
-            if ($problem === null || $order->state() !== $seen) {
+            if ($problem === null || $order->state() !== $seen || $this->isUndecided($order)) {
                 return false;
             }
 
-            // The refund of the other one may come to nothing, and nobody would hear of it.
-            if ($problem === self::TWICE && $order->payments()->whereKeyNot($order->payment_id)->get()->contains(fn (Payment $extra) => $this->isAsked($extra))) {
-                return false;
-            }
-
-            if ($problem === self::CAME_BACK || $problem === self::REST) {
-                if ($payment === null || $this->isAsked($payment)) {
-                    return false;
-                }
-
+            if ($payment !== null && ($problem === self::CAME_BACK || $problem === self::REST)) {
                 // Paid some other way: the amount problem() names, which is all
                 // of it. Not "refunded": the next refund of the payment is for
                 // another ticket and must not find this one.
@@ -497,6 +488,44 @@ class Refunds
 
             return true;
         }, 3);
+    }
+
+    /**
+     * Whether a refund is open that decides what becomes of the problem on top.
+     * Nobody should pay by hand until then: the money may be on its way, or the
+     * refund may come to nothing.
+     */
+    public function isUndecided(Order $order): bool
+    {
+        return match ($order->problem) {
+            self::TWICE => $order->payments()->whereKeyNot($order->payment_id)->get()->contains(fn (Payment $extra) => $this->isAsked($extra)),
+            self::REST, self::CAME_BACK, 'refund_failed' => $this->isAsked($order->payment()),
+            default => false,
+        };
+    }
+
+    /**
+     * The orders with a refund nobody knows the end of yet, whichever of their
+     * payments and tickets it is for. For a whole page at once.
+     *
+     * @param  Collection<int, Order>  $orders  With their tickets.
+     * @return array<int, bool> order id => true while it is under way, false when no answer came and nobody knows
+     */
+    public function open(Collection $orders): array
+    {
+        $requests = DB::table('payment_refund_requests')->get(['payment_id', 'reference', 'created_at'])->keyBy('payment_id');
+        $payments = Payment::query()->withoutGlobalScopes()->whereKey($requests->keys())->get()
+            ->groupBy(fn (Payment $payment) => (string) Order::uuidIn($payment));
+
+        return $orders->mapWithKeys(function (Order $order) use ($requests, $payments): array {
+            // As payments sees it, and see isUnderWay().
+            $isUnderWay = $requests->only($payments->get($order->uuid)?->modelKeys() ?? [])
+                ->map(fn (stdClass $request): bool => $request->reference !== null || now()->subMinutes(self::PATIENCE)->lte($request->created_at))
+                ->concat($order->tickets->whereNotNull('refund_requested_at')
+                    ->map(fn (Ticket $ticket): bool => Order::now()->subMinutes(self::PATIENCE)->lte($ticket->refund_requested_at)));
+
+            return $isUnderWay->isEmpty() ? [] : [$order->id => $isUnderWay->contains(true)];
+        })->all();
     }
 
     /**
@@ -692,7 +721,7 @@ class Refunds
 
         if ($owed === 0
             // What is on its way must not be sent again by hand.
-            || $this->isAsked($order->payment())
+            || $this->isUndecided($order)
             // An amount without a ticket: a part of this, or a goodwill gesture
             // for one that is still good. Only a person knows.
             || (DB::table('payment_refunds')->where('payment_id', $order->payment_id)->whereNull('reversed_at')->whereNull('lines')->exists()
@@ -713,11 +742,13 @@ class Refunds
     public function returned(Collection $orders): array
     {
         $payments = $this->touched()->whereIn('id', $orders->pluck('payment_id')->filter())->get()->keyBy('id');
+        $taken = DB::table('payment_chargebacks')->whereIn('payment_id', $payments->keys())->get(['payment_id', 'amount_cent'])->groupBy('payment_id');
 
-        return $orders->mapWithKeys(function (Order $order) use ($payments): array {
+        return $orders->mapWithKeys(function (Order $order) use ($payments, $taken): array {
             $payment = $payments->get($order->payment_id);
 
-            return [$order->id => $order->settled_cent + ($payment === null ? 0 : $payment->amount_cent - $this->left($payment))];
+            return [$order->id => $order->settled_cent + ($payment === null ? 0
+                : $payment->amount_cent - $this->left($payment, $taken->get($payment->id, collect())->pluck('amount_cent')))];
         })->all();
     }
 
@@ -816,10 +847,12 @@ class Refunds
      * What the seller still has of a payment. A bank that does not say how much
      * it took has taken all of it, as far as anybody knows. Payments writes that
      * down as zero.
+     *
+     * @param  Collection<int, int>|null  $taken  The amounts, when somebody has fetched them for many payments at once.
      */
-    private function left(Payment $payment): int
+    private function left(Payment $payment, ?Collection $taken = null): int
     {
-        $taken = DB::table('payment_chargebacks')->where('payment_id', $payment->getKey())->pluck('amount_cent');
+        $taken ??= DB::table('payment_chargebacks')->where('payment_id', $payment->getKey())->pluck('amount_cent');
 
         return $taken->contains(0) ? 0 : $payment->amount_cent - $payment->refunded_cent - (int) $taken->sum();
     }

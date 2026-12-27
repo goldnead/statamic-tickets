@@ -1,6 +1,7 @@
 <?php
 
 use Goldnead\BrandContext\Models\Brand;
+use Goldnead\StatamicPayments\Events\PaymentPaid;
 use Goldnead\StatamicPayments\Support\Chargebacks;
 use Goldnead\StatamicPayments\Support\Money;
 use Goldnead\StatamicPayments\Support\Refunds as PaymentRefunds;
@@ -13,7 +14,9 @@ use Goldnead\Tickets\Models\Sale;
 use Goldnead\Tickets\Models\Seller;
 use Goldnead\Tickets\Models\Ticket;
 use Goldnead\Tickets\Refunds;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Str;
 
 /** What the form sends. */
 function saleForm(array $change = [], array $type = []): array
@@ -164,6 +167,93 @@ it('shows a refund that takes its time, and a problem until somebody has dealt w
 
     $run('tickets_settle')->assertOk();
     expect($row()['problem'])->toBeNull();
+});
+
+it('sends nobody to pay by hand while a refund is open, whatever it is for', function (Closure $given, string $status, Closure $later, bool $isOwed) {
+    $this->signIn();
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [2]);
+    $given->call($this, $order);
+    $row = fn () => $this->getJson(cp_route('tickets.show', ['ticketSale' => $sale->id]))->assertOk()->json('data.0');
+    $isOffered = fn () => in_array('tickets_settle', array_column($this->postJson(cp_route('tickets.orders.actions.bulk'), ['selections' => [$order->id], 'context' => []])->assertOk()->json(), 'handle'), true);
+
+    expect($row()['status'])->toBe(__('tickets::cp.'.$status))->and($isOffered())->toBeFalse();
+
+    $later->call($this, $order);
+    // Once that is over, the money is there or a person has to see to it.
+    expect($row()['status'])->not->toBe(__('tickets::cp.'.$status))->and($isOffered())->toBe($isOwed);
+})->with([
+    'a ticket whose first refund came back' => [function (Order $order) {
+        app(Refunds::class)->cancel($order, [$order->tickets[0]->id]);
+        $this->provider->settleRefund(failed: true);
+        app(PaymentRefunds::class)->releaseFailed($order->payment(), $this->provider->refunds[0]);
+        $this->provider->refundsLater = true;
+        refundOneOnThePaymentsScreen($order);
+    }, 'refund_under_way', function (Order $order) {
+        app(PaymentRefunds::class)->releaseFailed($order->payment(), ['failed' => true] + $this->provider->refunds[1]);
+    }, true],
+    'an overbooked order, and the answer was lost' => [function (Order $order) {
+        $order->tickets()->update(['status' => TicketStatus::Released]);
+        $order->forceFill(['status' => OrderStatus::Overbooked])->save();
+        $this->provider->refundFails = 'lost';
+        rescue(fn () => app(Refunds::class)->cancel($order->fresh()), report: false);
+        $this->travel(20)->minutes();
+    }, 'refund_open', function () {
+        $this->artisan('tickets:refunds')->assertSuccessful();
+    }, false],
+    'the second of two payments' => [function (Order $order) {
+        $second = $order->payment()->replicate(['checkout_key'])->forceFill(['provider_id' => 'tr_second']);
+        $second->save();
+        event(new PaymentPaid($second));
+        DB::table('payment_refund_requests')->insert(['payment_id' => $second->id, 'token' => (string) Str::uuid(),
+            'reference' => 're_second', 'lines' => '[]', 'amount_cent' => 3000, 'created_at' => now()->subDay()]);
+    }, 'refund_under_way', function () {
+        DB::table('payment_refund_requests')->delete();
+    }, true],
+]);
+
+it('names every order it is about to mark as done, and what each buyer still gets', function () {
+    $this->signIn();
+    $sale = $this->sale();
+    $orders = collect(['browser-1', 'browser-2'])->map(function (string $browser) use ($sale) {
+        $order = $this->paidOrder($sale, [1], $browser);
+        app(Refunds::class)->cancel($order);
+        app(PaymentRefunds::class)->releaseFailed($order->payment(), ['failed' => true] + last($this->provider->refunds));
+
+        return $order;
+    });
+
+    $actions = $this->postJson(cp_route('tickets.orders.actions.bulk'), ['selections' => $orders->pluck('id')->all(), 'context' => []])->assertOk()->json();
+    $question = collect($actions)->firstWhere('handle', 'tickets_settle')['confirmationText'];
+
+    expect(substr_count($question, Money::display(1500, 'EUR')))->toBe(2)
+        ->and($question)->toContain($orders[0]->number())->toContain($orders[1]->number());
+});
+
+it('asks the database no more often for a long list than for a short one', function () {
+    $this->signIn();
+    $sale = $this->sale();
+    $count = function () use ($sale): int {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $this->getJson(cp_route('tickets.show', ['ticketSale' => $sale->id]))->assertOk();
+        DB::disableQueryLog();
+
+        return count(DB::getQueryLog());
+    };
+    $refundThree = function (string $name) use ($sale): void {
+        app(Refunds::class)->cancel($this->paidOrder($sale, [1], $name.'-refunded'));
+        app(Chargebacks::class)->record($this->paidOrder($sale, [1], $name.'-charged-back')->payment(), 'chb_'.$name, 1500);
+        $this->provider->refundsLater = true;
+        app(Refunds::class)->cancel($this->paidOrder($sale, [1], $name.'-under-way'));
+        $this->provider->refundsLater = false;
+    };
+
+    $refundThree('one');
+    $short = $count();
+    $refundThree('two');
+
+    expect($count())->toBe($short);
 });
 
 it('refunds no other ticket when somebody comes in on the chosen one before the form is sent', function (int $quantity, array $chosen) {

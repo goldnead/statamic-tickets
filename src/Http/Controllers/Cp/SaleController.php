@@ -253,9 +253,10 @@ class SaleController extends Controller
             ->paginate(max(1, min(500, $request->integer('perPage', (int) config('tickets.cp.per_page', 50)))));
 
         $returned = app(Refunds::class)->returned($page->getCollection());
+        $open = app(Refunds::class)->open($page->getCollection());
 
         return [
-            'data' => array_map(fn (Order $order) => $this->order($order, $returned[$order->id]), $page->items()),
+            'data' => array_map(fn (Order $order) => $this->order($order, $returned[$order->id], $open[$order->id] ?? null), $page->items()),
             'meta' => [
                 'columns' => $this->orderColumns(),
                 'activeFilterBadges' => [],
@@ -269,20 +270,23 @@ class SaleController extends Controller
         ];
     }
 
-    /** @return array<string, mixed> */
-    private function order(Order $order, int $returned): array
+    /**
+     * @param  bool|null  $isUnderWay  What {@see Refunds::open()} says about this one.
+     * @return array<string, mixed>
+     */
+    private function order(Order $order, int $returned, ?bool $isUnderWay): array
     {
         $valid = $order->tickets->where('status', TicketStatus::Valid);
-        $isMarked = $order->tickets->whereNotNull('refund_requested_at')->isNotEmpty();
         // Before 0.2.1 nobody wrote down what had been paid by hand.
         $refunded = $order->status === OrderStatus::Refunded ? $order->total_cent : $returned;
 
         [$label, $color] = match (true) {
             // Takes a day or two with most providers, and nobody has to do anything.
-            ($isMarked || $order->status === OrderStatus::Overbooked) && app(Refunds::class)->isUnderWay($order) => [__('tickets::cp.refund_under_way'), 'blue'],
-            // Somebody has to look at these two.
+            $isUnderWay === true => [__('tickets::cp.refund_under_way'), 'blue'],
+            // Somebody has to look at these two. The money may be gone, so this
+            // one comes before "please refund".
+            $isUnderWay === false => [__('tickets::cp.refund_open'), 'red'],
             $order->status === OrderStatus::Overbooked => [$order->status->label(), 'red'],
-            $isMarked => [__('tickets::cp.refund_open'), 'red'],
             $order->status === OrderStatus::Paid && $valid->isEmpty() => [__('tickets::cp.all_cancelled'), 'default'],
             $order->status === OrderStatus::Paid => [$order->status->label(), 'green'],
             default => [$order->status->label(), 'default'],

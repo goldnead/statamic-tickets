@@ -193,7 +193,7 @@ return [
         'cancelled' => 'Eine Karte storniert.|:count Karten storniert.',
         'refunding' => 'Eine Karte gesperrt, die Erstattung läuft.|:count Karten gesperrt, die Erstattung läuft.',
         'settle' => 'Als erledigt markieren',
-        'settle_confirm' => 'Der rote Hinweis „:problem“ verschwindet, und niemand wird mehr daran erinnert. Es wird kein Geld verschickt. Wenn der Käufer noch welches bekommt, bitte zuerst zurückzahlen.',
+        'settle_confirm' => 'Daran wird niemand mehr erinnert: :problem. Es wird kein Geld verschickt. Wenn der Käufer noch welches bekommt, bitte zuerst zurückzahlen.',
         'settle_changed' => 'Nicht erledigt: Inzwischen hat sich etwas geändert, oder es läuft noch eine Erstattung. Bitte noch einmal ansehen: :orders',
         'settled' => 'Erledigt.',
         'resend' => 'Karten noch einmal schicken',

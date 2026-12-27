@@ -21,7 +21,7 @@ class SettleProblem extends Action
 
     public function visibleTo($item)
     {
-        return $item instanceof Order && $item->problem !== null;
+        return $item instanceof Order && $item->problem !== null && ! app(Refunds::class)->isUndecided($item);
     }
 
     public function authorize($user, $item)
@@ -37,7 +37,8 @@ class SettleProblem extends Action
     public function confirmationText()
     {
         return __('tickets::cp.action.settle_confirm', [
-            'problem' => $this->items->map(fn (Order $order) => app(Refunds::class)->problem($order))->unique()->join(', '),
+            // Every order by its number: the same words on two of them are two debts.
+            'problem' => $this->items->map(fn (Order $order) => $order->number().': '.app(Refunds::class)->problem($order))->join(', '),
         ]);
     }
 
