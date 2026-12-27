@@ -100,7 +100,7 @@ final class Story
 
     private function cancel(): string
     {
-        $ids = $this->order->tickets()->where('status', TicketStatus::Valid->value)->pluck('id')->filter(fn () => $this->chance(50))->values()->all();
+        $ids = $this->order->tickets()->where('status', TicketStatus::Valid->value)->whereNull('checked_in_at')->pluck('id')->filter(fn () => $this->chance(50))->values()->all();
 
         if ($this->chance(15) && ! app(Refunds::class)->hasToWait($this->order->refresh())) {
             // The tickets are marked, and the server breaks off before payments hears of it.

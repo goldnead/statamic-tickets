@@ -24,6 +24,10 @@ Run `php artisan migrate` after the update.
 
 ### Fixed
 
+- When somebody came in on the ticket that was chosen in the refund dialog before the dialog was sent, the
+  other tickets of the order were refunded instead. Nothing is refunded now, and you are asked to choose
+  again. The dialog lists the ticket of an order with a single one as well.
+- **Send tickets again** also sent the code of a ticket whose refund was under way.
 - PostgreSQL: every failed payment on the site that was not for tickets ended in a database error.
 - When the server broke off right after a payment for an order whose reservation had ended, the buyer
   got neither tickets nor money back, and nobody was told. The next run of `tickets:release` hands the

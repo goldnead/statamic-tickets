@@ -40,7 +40,7 @@ return [
     ],
     'refund_failed_seller' => [
         'subject' => 'Erstattung fehlgeschlagen: Bestellung :number für :event',
-        'body' => 'eine Erstattung für die Bestellung :number von :name ging nicht durch. Betroffen: :tickets. Dafür ist kein Geld geflossen, der Eintritt für :event am :when gilt also wieder. Bitte im Control Panel noch einmal erstatten, sobald für diese Bestellung keine andere Erstattung läuft. Warum es nicht ging, sagt der Zahlungsanbieter.',
+        'body' => 'eine Erstattung für die Bestellung :number von :name ging nicht durch. Betroffen: :tickets. Dafür ist kein Geld geflossen. Was noch nicht benutzt ist, gilt für :event am :when wieder. Bitte im Control Panel noch einmal erstatten, sobald für diese Bestellung keine andere Erstattung läuft: an der Bestellung, oder unter Zahlungen, wenn die Karte schon benutzt ist. Warum es nicht ging, sagt der Zahlungsanbieter.',
     ],
     'refund_came_back_seller' => [
         'subject' => 'Erstattung kam zurück: Bestellung :number für :event',

@@ -179,6 +179,7 @@ return [
     'refund' => [
         'not_possible' => 'This order cannot be refunded from here. Please check with the payment provider.',
         'refused' => 'The refund did not go through, no money has moved. The tickets stay valid. The payment provider knows why.',
+        'changed' => 'One of these tickets has been used or cancelled in the meantime. Nothing was refunded. Please choose again.',
         'under_way' => 'A refund of this order is under way already. The next one is possible as soon as it is done.',
         'unclear' => 'It is unclear whether the refund went through. The tickets are blocked. Please check with the payment provider before trying again.',
     ],

@@ -67,7 +67,7 @@ class Refunds
      * @param  list<int>|null  $ticketIds  Null for every ticket nobody has used.
      * @return int How many tickets are cancelled, or will be once the money is back.
      *
-     * @throws RefundFailed
+     * @throws RefundFailed Also when one of the chosen tickets has been used or cancelled in the meantime. Then none of them is touched.
      */
     public function cancel(Order $order, ?array $ticketIds = null): int
     {
@@ -92,6 +92,12 @@ class Refunds
             $tickets = $order->validTickets()->whereNull('checked_in_at')
                 ->when($ticketIds !== null, fn ($query) => $query->whereKey($ticketIds))
                 ->lockForUpdate()->get();
+
+            // Somebody has come in on one of them since they were chosen, or it
+            // is cancelled. All or nothing, so that nobody has to guess.
+            if ($ticketIds !== null && $tickets->count() < count(array_unique($ticketIds))) {
+                throw new RefundFailed(__('tickets::cp.refund.changed'));
+            }
 
             Ticket::query()->whereKey($tickets->modelKeys())->update(['refund_requested_at' => Order::now()]);
 

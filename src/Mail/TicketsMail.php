@@ -31,7 +31,7 @@ class TicketsMail extends Mailable
             'sale' => $this->order->sale,
             'seller' => $this->order->sale->seller,
             'name' => $this->order->name,
-            'tickets' => $this->order->validTickets()->with('type')->get(),
+            'tickets' => $this->order->goodTickets(),
         ]);
     }
 }

@@ -179,6 +179,7 @@ return [
     'refund' => [
         'not_possible' => 'Diese Bestellung lässt sich von hier aus nicht erstatten. Bitte beim Zahlungsanbieter nachsehen.',
         'refused' => 'Die Erstattung ging nicht durch, es ist kein Geld geflossen. Die Karten gelten weiter. Warum, sagt der Zahlungsanbieter.',
+        'changed' => 'Eine dieser Karten wurde inzwischen benutzt oder storniert. Es wurde nichts erstattet. Bitte neu auswählen.',
         'under_way' => 'Für diese Bestellung läuft schon eine Erstattung. Die nächste geht, sobald sie durch ist.',
         'unclear' => 'Ob die Erstattung angekommen ist, ist unklar. Die Karten sind gesperrt. Bitte beim Zahlungsanbieter nachsehen, bevor du es noch einmal versuchst.',
     ],

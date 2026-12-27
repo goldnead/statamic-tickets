@@ -12,6 +12,7 @@ use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -79,6 +80,12 @@ class Order extends Model
     public function validTickets(): HasMany
     {
         return $this->tickets()->where('status', TicketStatus::Valid->value);
+    }
+
+    /** @return Collection<int, Ticket> The ones that open the door, for whatever hands out their codes. */
+    public function goodTickets(): Collection
+    {
+        return $this->validTickets()->with('type')->get()->filter(fn (Ticket $ticket) => $ticket->admits())->values();
     }
 
     public function payment(): ?Payment

@@ -32,8 +32,8 @@ class SendTickets implements ShouldQueue
     {
         $order = Order::query()->findOrFail($this->orderId);
 
-        // Everything cancelled, or the address is gone: nothing left to send.
-        if ($order->email === null || $order->validTickets()->doesntExist()) {
+        // Everything cancelled or about to be, or the address is gone: nothing left to send.
+        if ($order->email === null || $order->goodTickets()->isEmpty()) {
             return;
         }
 

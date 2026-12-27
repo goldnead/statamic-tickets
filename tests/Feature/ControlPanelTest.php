@@ -9,6 +9,7 @@ use Goldnead\Tickets\Enums\OrderStatus;
 use Goldnead\Tickets\Mail\TicketsMail;
 use Goldnead\Tickets\Models\Sale;
 use Goldnead\Tickets\Models\Seller;
+use Goldnead\Tickets\Models\Ticket;
 use Goldnead\Tickets\Refunds;
 use Illuminate\Support\Facades\Mail;
 
@@ -114,6 +115,38 @@ it('shows a refund that takes its time, and a problem until somebody has dealt w
 
     $run('tickets_settle')->assertOk();
     expect($row()['problem'])->toBeNull();
+});
+
+it('refunds no other ticket when somebody comes in on the chosen one before the form is sent', function (int $quantity, array $chosen) {
+    $this->signIn();
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [$quantity]);
+    // The form is open, and at the door the evening has begun.
+    app(Door::class)->scan($sale, $order->tickets[0]->code);
+
+    $this->postJson(cp_route('tickets.orders.actions.run'), [
+        'action' => 'tickets_cancel', 'selections' => [$order->id], 'context' => [],
+        'values' => ['tickets' => $order->tickets->only(array_map(fn (int $i) => $order->tickets[$i]->id, $chosen))->modelKeys()],
+    ])->assertOk()->assertJsonPath('success', false)->assertJsonPath('message', $order->number().': '.__('tickets::cp.refund.changed'));
+
+    expect($this->provider->refunds)->toBe([])
+        ->and($order->tickets()->get()->every(fn (Ticket $ticket) => $ticket->admits()))->toBeTrue()
+        ->and(__('tickets::cp.refund.changed'))->not->toContain('tickets::');
+})->with(['one of two' => [2, [0]], 'one of three' => [3, [0]], 'two of three' => [3, [0, 1]], 'the only one' => [1, [0]]]);
+
+it('sends no code that is refused at the door', function () {
+    $this->signIn();
+    $order = $this->paidOrder($this->sale(), [2]);
+    [$gone, $good] = $order->tickets->all();
+    $this->provider->refundsLater = true;
+    app(Refunds::class)->cancel($order, [$gone->id]);
+    Mail::fake();
+
+    $this->postJson(cp_route('tickets.orders.actions.run'), [
+        'action' => 'tickets_resend', 'selections' => [$order->id], 'values' => ['email' => 'gerda@example.test'], 'context' => [],
+    ])->assertOk();
+
+    Mail::assertSent(TicketsMail::class, fn (TicketsMail $mail) => $mail->content()->with['tickets']->modelKeys() === [$good->id]);
 });
 
 it('sends the tickets again to a corrected address', function () {
@@ -276,7 +309,7 @@ it('asks for the right permission', function () {
     $order = $this->paidOrder($sale, [1]);
     $show = cp_route('tickets.show', ['ticketSale' => $sale->id]);
     $cancel = fn () => $this->postJson(cp_route('tickets.orders.actions.run'), [
-        'action' => 'tickets_cancel', 'selections' => [$order->id], 'values' => [], 'context' => [],
+        'action' => 'tickets_cancel', 'selections' => [$order->id], 'values' => ['tickets' => [$order->tickets[0]->id]], 'context' => [],
     ]);
 
     $this->signIn([]);
