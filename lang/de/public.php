@@ -39,6 +39,13 @@ return [
         'overbooked' => 'Die Zahlung kam erst an, als keine Plätze mehr frei waren. Es gibt deshalb keine Karten, und das Geld wird erstattet.',
         'refunded' => 'Die Zahlung kam erst an, als keine Plätze mehr frei waren. Das Geld ist auf dem Weg zurück. Das dauert meistens ein paar Werktage.',
     ],
+    // Dasselbe, wenn der Termin abgesagt ist.
+    'status_off' => [
+        'held' => 'Diese Bestellung bitte nicht mehr bezahlen. Ist die Zahlung schon unterwegs, wird das Geld erstattet.',
+        'released' => 'Die Bestellung wurde nicht bezahlt. Es wurde nichts abgebucht.',
+        'overbooked' => 'Es gibt keine Karten, und das Geld wird erstattet.',
+        'refunded' => 'Es gibt keine Karten. Das Geld ist auf dem Weg zurück. Das dauert meistens ein paar Werktage.',
+    ],
     'pay' => 'Zur Bezahlung',
     'again' => 'Neu bestellen',
     'show_codes' => 'Am Einlass reicht der Code auf dem Handy oder auf Papier.',

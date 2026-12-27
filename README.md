@@ -44,6 +44,20 @@ php artisan migrate
 
 Then set up your payment provider as described in `statamic-payments`. Free tickets need none.
 
+### Updating
+
+Stop the queue worker first and let it finish what it is doing. A worker that still runs the old version
+cannot read the jobs of the new one, and old and new must not write to the same orders.
+
+```bash
+php artisan down
+# stop the queue worker
+composer update goldnead/statamic-tickets --with-dependencies
+php artisan migrate
+# start the queue worker
+php artisan up
+```
+
 ## Usage
 
 ### The first sale
@@ -209,6 +223,9 @@ If a payment arrives after its seats went back on sale, the buyer still gets sea
 If there are none, the order is marked "overbooked, please refund", the buyer and the seller each
 get an e-mail, and you refund it with one click. Nobody gets a ticket without a seat. If a part of the
 money went back in the provider's own dashboard, return the rest there as well.
+
+The same happens with a payment that arrives after the date has been called off. The order says "please
+refund" then, also when you have pressed **Refund everybody** before.
 
 ## Permissions
 

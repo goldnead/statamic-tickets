@@ -566,6 +566,43 @@ it('knows after the update which refund a ticket went with', function () {
         ->and($order->fresh()->problem)->toBe('refund_came_back');
 });
 
+it('still knows after the update that a refund had failed, whichever ticket it was for', function () {
+    $order = $this->paidOrder($this->sale(), [2]);
+    $fine = $this->paidOrder($this->sale(), [1], 'browser-2');
+    // All that 0.2.0 wrote down. The e-mail is still waiting.
+    $order->flag('refund_failed');
+    updateFromVersion020($order);
+
+    Mail::fake();
+    dispatch_sync(new SendNotice($order->id, 'refund_failed_seller'));
+    Mail::assertSent(Notice::class, 1);
+
+    // Nobody knows whether this was the one, so a person has to say so.
+    app(Refunds::class)->cancel($order->fresh(), [$order->tickets[0]->id]);
+    expect($order->fresh()->problem)->toBe('refund_failed')
+        ->and(app(Refunds::class)->done($order, $order->fresh()->state()))->toBeTrue()
+        ->and($order->fresh()->problem)->toBeNull()
+        ->and($fine->tickets[0]->fresh()->refund_failed)->toBeFalse();
+});
+
+it('knows after the update which tickets were sent, and after going back whether all of them were', function () {
+    [$sent, $not] = [$this->paidOrder($this->sale(), [2]), $this->paidOrder($this->sale(), [2], 'browser-2')];
+    $sentAt = fn (Order $order) => $order->tickets()->toBase()->pluck('mailed_at')->map(fn (?string $at) => $at === null ? null : substr($at, 0, 19))->all();
+    DB::table('event_tickets')->update(['mailed_at' => null]);
+    DB::table('ticket_orders')->where('id', $sent->id)->update(['mailed_at' => '2026-12-25 10:00:00']);
+    $migration = require __DIR__.'/../../database/migrations/2026_12_26_000002_tell_which_refund_old_tickets_went_with.php';
+
+    $migration->up();
+    expect($sentAt($sent))->toBe(['2026-12-25 10:00:00', '2026-12-25 10:00:00'])->and($sentAt($not))->toBe([null, null]);
+
+    // One of the two went out, and one that was not sent is cancelled.
+    $not->tickets[0]->forceFill(['mailed_at' => now()])->save();
+    $sent->tickets[1]->forceFill(['mailed_at' => null, 'status' => TicketStatus::Cancelled])->save();
+    $migration->down();
+    expect(DB::table('ticket_orders')->where('id', $sent->id)->value('mailed_at'))->toStartWith('2026-12-25 10:00:00')
+        ->and(DB::table('ticket_orders')->where('id', $not->id)->value('mailed_at'))->toBeNull();
+});
+
 it('goes on where an update broke off', function () {
     $order = $this->paidOrder($this->sale(), [3]);
     [$first, $second] = $order->tickets->all();

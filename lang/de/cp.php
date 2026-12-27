@@ -157,6 +157,8 @@ return [
         'not_told' => 'Nachricht nicht verschickt',
     ],
     'problem_owed' => ':problem (noch offen: :amount)',
+    'please_refund' => 'bitte erstatten',
+    'date_off' => 'Termin abgesagt',
     'all_cancelled' => 'storniert',
     'inactive' => 'nicht im Angebot',
 

@@ -500,6 +500,21 @@ it('calls no ticket valid on paper that the door would refuse', function () {
         ->and($row(1))->toContain(__('tickets::cp.ticket_status.valid'));
 });
 
+it('calls no ticket valid on paper when the date has been called off', function () {
+    $this->signIn();
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [2]);
+    app(Door::class)->admit($order->tickets[0]);
+    $sale->occurrence->cancel();
+
+    $csv = $this->get(cp_route('tickets.guests', ['ticketSale' => $sale->id]))->assertOk()->streamedContent();
+    $row = fn (int $ticket) => (string) collect(explode("\n", $csv))->first(fn (string $row) => str_contains($row, $order->tickets[$ticket]->shortCode()));
+
+    expect($row(0))->toContain(__('tickets::cp.ticket_status.valid'))
+        ->and($row(1))->toContain(__('tickets::cp.date_off'))->not->toContain(__('tickets::cp.ticket_status.valid'))
+        ->and(__('tickets::cp.date_off'))->not->toContain('tickets::');
+});
+
 it('calls no ticket valid on paper whose refund was started on the payments screen just now', function () {
     $this->signIn();
     $sale = $this->sale();

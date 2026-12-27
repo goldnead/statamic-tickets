@@ -40,6 +40,15 @@ return [
         'subject' => 'No seats left: :event',
         'body' => 'the payment for :event arrived when no seats were left. Unfortunately there are no tickets. The amount of :total is refunded by :seller.',
     ],
+    // Instead of "overbooked" when the date has been called off.
+    'paid_late' => [
+        'subject' => 'Cancelled: :event',
+        'body' => 'the payment for :event on :when has arrived, but the event will not take place. There are no tickets for it. The amount of :total is refunded by :seller.',
+    ],
+    'paid_late_seller' => [
+        'subject' => 'Please refund: order :number for :event',
+        'body' => ':event on :when has been cancelled, and a payment for it has arrived all the same. Order :number by :name did not get any tickets. Please refund :total.',
+    ],
     'refund_failed_seller' => [
         'subject' => 'Refund failed: order :number for :event',
         'body' => 'a refund of order :number by :name did not go through. It was for: :tickets. No money has moved for that. :good_again Please refund it once more in the Control Panel, as soon as no other refund of this order is under way: on the order, or on the payments screen for a ticket that has been used. The payment provider knows why it failed.',

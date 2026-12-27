@@ -41,6 +41,15 @@ return [
         'subject' => 'Leider keine Plätze mehr: :event',
         'body' => 'die Zahlung für :event kam erst an, als keine Plätze mehr frei waren. Es gibt deshalb leider keine Karten. :seller erstattet den Betrag von :total.',
     ],
+    // Statt „overbooked“, wenn der Termin abgesagt ist.
+    'paid_late' => [
+        'subject' => 'Abgesagt: :event',
+        'body' => 'die Zahlung für :event am :when ist angekommen, aber die Veranstaltung findet nicht statt. Es gibt deshalb keine Karten. :seller erstattet den Betrag von :total.',
+    ],
+    'paid_late_seller' => [
+        'subject' => 'Bitte erstatten: Bestellung :number für :event',
+        'body' => ':event am :when ist abgesagt, und trotzdem kam noch eine Zahlung an. Die Bestellung :number von :name hat keine Karten bekommen. Bitte :total erstatten.',
+    ],
     'refund_failed_seller' => [
         'subject' => 'Erstattung fehlgeschlagen: Bestellung :number für :event',
         'body' => 'eine Erstattung für die Bestellung :number von :name ging nicht durch. Betroffen: :tickets. Dafür ist kein Geld geflossen. :good_again Bitte im Control Panel noch einmal erstatten, sobald für diese Bestellung keine andere Erstattung läuft: an der Bestellung, oder unter Zahlungen, wenn die Karte schon benutzt ist. Warum es nicht ging, sagt der Zahlungsanbieter.',

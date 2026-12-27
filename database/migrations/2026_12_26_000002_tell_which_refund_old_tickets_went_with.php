@@ -15,6 +15,14 @@ return new class extends Migration
      */
     public function up(): void
     {
+        // These two were on the order. A refund that failed can have been for
+        // any of its tickets, so all of them wait until somebody has looked.
+        DB::table('event_tickets')->whereNull('mailed_at')->update(['mailed_at' => DB::table('ticket_orders')->select('mailed_at')
+            ->whereColumn('ticket_orders.id', 'event_tickets.order_id')]);
+        DB::table('event_tickets')->where('status', 'valid')->whereNull('cancel_reason')
+            ->whereIn('order_id', DB::table('ticket_orders')->where('problem', 'refund_failed')->select('id'))
+            ->update(['refund_failed' => true]);
+
         $orders = DB::table('ticket_orders')->whereNotNull('payment_id')
             ->whereIn('id', DB::table('event_tickets')->where('cancel_reason', 'refunded')->whereNull('refund_id')->select('order_id'))
             ->pluck('payment_id', 'id');
@@ -24,6 +32,15 @@ return new class extends Migration
             // is done or it is not, and the next try goes on from there.
             DB::transaction(fn () => $this->order($orderId, $paymentId));
         }
+    }
+
+    public function down(): void
+    {
+        // An order was sent when none of its tickets is still missing.
+        DB::table('ticket_orders')->update(['mailed_at' => DB::table('event_tickets')->selectRaw('max(event_tickets.mailed_at)')
+            ->whereColumn('event_tickets.order_id', 'ticket_orders.id')]);
+        DB::table('ticket_orders')->whereIn('id', DB::table('event_tickets')->where('status', 'valid')->whereNull('mailed_at')->select('order_id'))
+            ->update(['mailed_at' => null]);
     }
 
     private function order(int $orderId, int $paymentId): void

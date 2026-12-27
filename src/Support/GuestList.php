@@ -43,9 +43,12 @@ class GuestList
                 $ticket->shortCode(),
                 $ticket->order->number(),
                 // The door refuses it already, and paper must not say otherwise.
-                $ticket->status === TicketStatus::Valid && $ticket->refund_requested_at !== null && $ticket->checked_in_at === null
-                    ? __('tickets::cp.refund_under_way')
-                    : __('tickets::cp.ticket_status.'.$ticket->status->value),
+                match (true) {
+                    $ticket->status !== TicketStatus::Valid || $ticket->checked_in_at !== null => __('tickets::cp.ticket_status.'.$ticket->status->value),
+                    $ticket->refund_requested_at !== null => __('tickets::cp.refund_under_way'),
+                    $sale->occurrence->isCancelled() => __('tickets::cp.date_off'),
+                    default => __('tickets::cp.ticket_status.valid'),
+                },
                 (string) $ticket->order->created_at?->copy()->setTimezone($zone)->format('d.m.Y H:i'),
                 (string) $ticket->checked_in_at?->copy()->setTimezone($zone)->format('d.m.Y H:i'),
             ]));

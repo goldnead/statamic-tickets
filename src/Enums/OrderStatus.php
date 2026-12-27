@@ -12,7 +12,7 @@ enum OrderStatus: string
     /** Nobody paid. The seats are back on sale. */
     case Released = 'released';
 
-    /** Money arrived after the seats were gone. Has to be refunded. */
+    /** Money arrived after the seats were gone, or after the date was called off. Has to be refunded. */
     case Overbooked = 'overbooked';
 
     /** Was overbooked, and the money has gone back. */

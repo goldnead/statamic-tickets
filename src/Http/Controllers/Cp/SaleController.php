@@ -292,7 +292,7 @@ class SaleController extends Controller
             // Somebody has to look at these two. The money may be gone, so this
             // one comes before "please refund".
             $isUnderWay === false => [__('tickets::cp.refund_open'), 'red'],
-            $order->status === OrderStatus::Overbooked => [$order->status->label(), 'red'],
+            $order->status === OrderStatus::Overbooked => [$order->sale->occurrence->isCancelled() ? __('tickets::cp.please_refund') : $order->status->label(), 'red'],
             $order->status === OrderStatus::Paid && $valid->isEmpty() => [__('tickets::cp.all_cancelled'), 'default'],
             $order->status === OrderStatus::Paid => [$order->status->label(), 'green'],
             default => [$order->status->label(), 'default'],

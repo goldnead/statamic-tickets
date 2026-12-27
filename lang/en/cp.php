@@ -157,6 +157,8 @@ return [
         'not_told' => 'Message not sent',
     ],
     'problem_owed' => ':problem (:amount still owed)',
+    'please_refund' => 'please refund',
+    'date_off' => 'date cancelled',
     'all_cancelled' => 'cancelled',
     'inactive' => 'not offered',
 

@@ -38,6 +38,13 @@ return [
         'overbooked' => 'The payment arrived when no seats were left. There are no tickets, and the money will be refunded.',
         'refunded' => 'The payment arrived when no seats were left. The money is on its way back, which usually takes a few working days.',
     ],
+    // The same when the date has been called off.
+    'status_off' => [
+        'held' => 'Please do not pay for this order any more. If the payment is on its way already, the money will be refunded.',
+        'released' => 'The order was not paid. Nothing was charged.',
+        'overbooked' => 'There are no tickets, and the money will be refunded.',
+        'refunded' => 'There are no tickets. The money is on its way back, which usually takes a few working days.',
+    ],
     'pay' => 'Go to payment',
     'again' => 'Order again',
     'show_codes' => 'At the door the code is enough, on a phone or on paper.',

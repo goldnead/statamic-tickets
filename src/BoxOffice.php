@@ -268,8 +268,13 @@ class BoxOffice
             $isNew = in_array($order->status, [OrderStatus::Held, OrderStatus::Released], true);
 
             if ($isNew) {
+                // Called off in the meantime. Whoever refunds everybody may be
+                // done by now, so this one has to ask for its money itself.
+                $isOff = $order->total_cent > 0 && $order->sale->occurrence->isCancelled();
+                ! $isOff || $this->release($order);
+
                 // Later than the reservation. Maybe there is still room.
-                $seated = $order->status === OrderStatus::Held || $this->takeAgain($order);
+                $seated = ! $isOff && ($order->status === OrderStatus::Held || $this->takeAgain($order));
 
                 if ($seated) {
                     $order->tickets()->whereIn('status', [TicketStatus::Held->value, TicketStatus::Released->value])
@@ -318,8 +323,8 @@ class BoxOffice
             report($e);
         }
 
-        // Paid while the concert was being called off. Everybody else with a
-        // ticket has been told already.
+        // Called off in this very moment. Everybody else with a ticket has been
+        // told already.
         if ($order->sale->occurrence->isCancelled()) {
             SendNotice::tell($order->id, 'called_off');
         }

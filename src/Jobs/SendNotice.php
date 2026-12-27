@@ -2,6 +2,7 @@
 
 namespace Goldnead\Tickets\Jobs;
 
+use Carbon\CarbonImmutable;
 use Goldnead\BrandContext\Sending\BrandMailer;
 use Goldnead\Tickets\Enums\OrderStatus;
 use Goldnead\Tickets\Mail\Notice;
@@ -113,9 +114,17 @@ class SendNotice implements ShouldQueue
             'overbooked_seller' => $data['owed_cent'] === 0,
             'refund_failed_seller' => ! $isMarked || ($data['tickets'] ?? '') === '',
             'refund_came_back_seller' => ! $isMarked,
-            'moved' => $order->sale->occurrence->isCancelled() || $order->validTickets()->whereNull('cancel_reason')->doesntExist(),
+            // There and back again before the first e-mail went out.
+            'moved' => $order->sale->occurrence->starts_at->equalTo(CarbonImmutable::parse((string) $data['previous']))
+                || $order->sale->occurrence->isCancelled() || $order->validTickets()->whereNull('cancel_reason')->doesntExist(),
             default => false,
         };
+
+        if ($order->sale->occurrence->isCancelled()) {
+            // Not a matter of seats then.
+            $kind = ['overbooked' => 'paid_late', 'overbooked_seller' => 'paid_late_seller'][$kind] ?? $kind;
+        }
+
         $to = $isForSeller ? $order->sale->seller->email : $order->email;
 
         // Without an address the buyer has been erased in the meantime.

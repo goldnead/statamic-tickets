@@ -8,10 +8,17 @@ permissions and published views are part of the public API from the first releas
 
 ## [0.2.1] - 2026-12-27
 
-Run `php artisan migrate` after the update.
+Stop the queue worker before the update, run `php artisan migrate`, and start it again. A worker that
+still runs 0.2.0 cannot read the e-mails 0.2.1 puts in the queue. The README has the steps under
+"Updating".
 
 ### Changed
 
+- A payment that arrives after the date has been called off gets no tickets any more. The order is marked
+  "please refund", and the buyer and the seller each get an e-mail.
+- An order that 0.2.0 marked "refund failed" shows that on each of its tickets after the update, because
+  0.2.0 did not note which one it was. The mark stays until somebody picks **Mark as done** or all of them
+  are refunded.
 - A ticket remembers which refund it went with. When that refund fails after all, exactly this ticket is
   marked, and not another one of the same kind.
 - An order can have more than one problem. The worst one is shown, and the next one comes up when it is
@@ -31,6 +38,14 @@ Run `php artisan migrate` after the update.
 
 ### Fixed
 
+- When somebody was still paying while the date was called off, their order ended up paid after **Refund
+  everybody** had been pressed. The buyer was promised a refund, and nobody told the seller.
+- The page of an unpaid order still led to the payment, or to a new order, after the date had been called off.
+- The guest list as CSV called tickets valid after the date had been called off.
+- `tickets:forget` removed the name and the address from an order whose date had been called off and whose
+  money had not gone back yet.
+- When a date was moved and moved back before the e-mails went out, everybody got one about a move from the
+  old time to the same time.
 - The page of an order still showed the entry codes after the date had been called off. The door let people
   in on them, and **Refund everybody** then left those tickets out.
 - A ticket whose refund was under way while the e-mail with the tickets went out, and failed later, was
