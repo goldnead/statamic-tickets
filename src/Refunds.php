@@ -8,6 +8,7 @@ use Goldnead\StatamicPayments\Contracts\RefundHistory;
 use Goldnead\StatamicPayments\Models\Payment;
 use Goldnead\StatamicPayments\Support\Brands;
 use Goldnead\StatamicPayments\Support\Gateways;
+use Goldnead\StatamicPayments\Support\Money;
 use Goldnead\StatamicPayments\Support\RefundRequests;
 use Goldnead\StatamicPayments\Support\Refunds as Bookings;
 use Goldnead\Tickets\Enums\OrderStatus;
@@ -481,23 +482,15 @@ class Refunds
                     return false;
                 }
 
-                $owed = $paid = max(0, $this->owed($order, $payment));
+                // Paid some other way: the amount problem() names, which is all
+                // of it. Not "refunded": the next refund of the payment is for
+                // another ticket and must not find this one.
+                Order::query()->whereKey($order->id)->increment('settled_cent', max(0, $this->owed($order, $payment)));
+                $order->tickets()->where('cancel_reason', self::CAME_BACK)->update(['cancel_reason' => 'cancelled']);
 
                 if ($order->status === OrderStatus::Overbooked) {
-                    // All of the money is owed, but this mark was about what
-                    // came back. The rest has never been sent.
-                    if ($problem === self::CAME_BACK) {
-                        $cameBack = (int) DB::table('payment_refunds')->where('payment_id', $payment->getKey())->whereNotNull('reversed_at')->sum('amount_cent');
-                        $paid = min($owed, max(0, $cameBack - $order->settled_cent));
-                    }
-
-                    $paid === $owed && $this->isRepaid($order);
+                    $this->isRepaid($order);
                 }
-
-                // Paid some other way. Not "refunded": the next refund of the
-                // payment is for another ticket and must not find this one.
-                Order::query()->whereKey($order->id)->increment('settled_cent', $paid);
-                $order->tickets()->where('cancel_reason', self::CAME_BACK)->update(['cancel_reason' => 'cancelled']);
             }
 
             $order->settle($problem);
@@ -592,6 +585,11 @@ class Refunds
             }
 
             if ($order->status === OrderStatus::Refunded) {
+                // Somebody had paid by hand before this one was sent.
+                if ($this->owed($order, $payment) <= 0) {
+                    return;
+                }
+
                 $order->forceFill(['status' => OrderStatus::Overbooked])->save();
             }
 
@@ -649,8 +647,7 @@ class Refunds
         $order->tickets()->where('cancel_reason', self::CAME_BACK)->update(['cancel_reason' => self::BANK]);
         $order->settle('refund_failed', self::CAME_BACK);
 
-        // A bank that does not say how much has taken all of it, as far as anybody knows.
-        $isOwed = $this->taken($payment) > 0 && $this->owed($order, $payment) > 0;
+        $isOwed = $this->owed($order, $payment) > 0;
 
         if ($isOverbooked && ! $isOwed) {
             $this->isRepaid($order);
@@ -672,6 +669,56 @@ class Refunds
         return $this->left($payment) - $order->settled_cent - (int) $this->paidFor($order->tickets()->getQuery())->sum('price_cent');
     }
 
+    /** What somebody still has to give back for this order. */
+    public function outstanding(Order $order): int
+    {
+        $payment = $order->payment();
+
+        return $payment === null ? 0 : max(0, $this->owed($order, $payment));
+    }
+
+    /**
+     * What somebody has to look at, in words. With the amount when it is about
+     * money, because that is what {@see self::done()} takes as paid.
+     */
+    public function problem(Order $order): ?string
+    {
+        if ($order->problem === null) {
+            return null;
+        }
+
+        $words = __('tickets::cp.problem.'.$order->problem);
+        // What is on its way must not be sent again by hand.
+        $owed = in_array($order->problem, [self::CAME_BACK, self::REST], true) && ! $this->isAsked($order->payment()) ? $this->outstanding($order) : 0;
+
+        return $owed === 0 ? $words : __('tickets::cp.problem_owed', ['problem' => $words, 'amount' => Money::display($owed, $order->currency)]);
+    }
+
+    /**
+     * What the buyers have back by now, whoever sent it: the seller, somebody
+     * in the provider's dashboard, or the bank.
+     *
+     * @param  Collection<int, Order>  $orders
+     * @return array<int, int> order id => cent
+     */
+    public function returned(Collection $orders): array
+    {
+        $payments = $this->touched()->whereIn('id', $orders->pluck('payment_id')->filter())->get()->keyBy('id');
+
+        return $orders->mapWithKeys(function (Order $order) use ($payments): array {
+            $payment = $payments->get($order->payment_id);
+
+            return [$order->id => $order->settled_cent + ($payment === null ? 0 : $payment->amount_cent - $this->left($payment))];
+        })->all();
+    }
+
+    /** @return Builder<Payment> The ones some money has gone back of. */
+    private function touched(): Builder
+    {
+        return Payment::query()->withoutGlobalScopes()->where(fn ($query) => $query->where('refunded_cent', '>', 0)
+            ->orWhereIn('id', DB::table('payment_chargebacks')->select('payment_id')));
+    }
+
     /**
      * Tickets somebody has paid for, or nobody would be inside on them.
      *
@@ -690,11 +737,8 @@ class Refunds
         $cent = (int) $this->paidFor($sale->tickets()->getQuery())->sum('price_cent');
 
         // Only where money has gone back can there be less than the tickets cost.
-        $payments = Payment::query()->withoutGlobalScopes()->where('refunded_cent', '>', 0)
-            ->orWhereIn('id', DB::table('payment_chargebacks')->select('payment_id'));
-
         Order::query()->where('sale_id', $sale->id)
-            ->where(fn ($query) => $query->whereIn('payment_id', $payments->select('id'))->orWhere('settled_cent', '>', 0))
+            ->where(fn ($query) => $query->whereIn('payment_id', $this->touched()->select('id'))->orWhere('settled_cent', '>', 0))
             ->whereHas('tickets', fn (Builder $query) => $this->paidFor($query))
             ->eachById(function (Order $order) use (&$cent): void {
                 $payment = $order->payment();
@@ -704,9 +748,7 @@ class Refunds
                 }
 
                 $price = (int) $this->paidFor($order->tickets()->getQuery())->sum('price_cent');
-                // A bank that does not say how much has taken all of it, as far as anybody knows.
-                $isUnknown = $this->isChargedBack($payment) && $this->taken($payment) === 0;
-                $cent -= $isUnknown ? $price : min($price, max(0, -$this->owed($order, $payment)));
+                $cent -= min($price, max(0, -$this->owed($order, $payment)));
             });
 
         return $cent;
@@ -761,24 +803,16 @@ class Refunds
         return DB::table('payment_chargebacks')->where('payment_id', $payment->getKey())->exists();
     }
 
-    /** What the bank has taken back. Zero as well when the provider did not say how much. */
-    private function taken(Payment $payment): int
-    {
-        return (int) DB::table('payment_chargebacks')->where('payment_id', $payment->getKey())->sum('amount_cent');
-    }
-
-    /** What the buyer of an overbooked order has back by now, whoever sent it. */
-    public function returned(Order $order): int
-    {
-        $payment = $order->payment();
-
-        return $payment === null ? 0 : $payment->amount_cent - $this->left($payment) + $order->settled_cent;
-    }
-
-    /** What the seller still has of a payment. */
+    /**
+     * What the seller still has of a payment. A bank that does not say how much
+     * it took has taken all of it, as far as anybody knows. Payments writes that
+     * down as zero.
+     */
     private function left(Payment $payment): int
     {
-        return $payment->amount_cent - $payment->refunded_cent - $this->taken($payment);
+        $taken = DB::table('payment_chargebacks')->where('payment_id', $payment->getKey())->pluck('amount_cent');
+
+        return $taken->contains(0) ? 0 : $payment->amount_cent - $payment->refunded_cent - (int) $taken->sum();
     }
 
     /** An overbooked order whose money is with the buyer again. */

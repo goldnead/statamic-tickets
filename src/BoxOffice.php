@@ -258,7 +258,7 @@ class BoxOffice
             // shows it, instead of taking money for nothing in silence.
             ?? throw new RuntimeException("statamic-tickets: payment {$payment->getKey()} is for an order that does not exist: {$uuid}.");
 
-        [$order, $isNew] = DB::transaction(function () use ($uuid, $saleId, $payment): array {
+        [$order, $isNew, $owed] = DB::transaction(function () use ($uuid, $saleId, $payment): array {
             // The payment before the seats, like a refund that is being booked.
             // One that was quicker is seen here; one that comes later waits, and
             // finds valid tickets.
@@ -291,7 +291,7 @@ class BoxOffice
                 $this->refunds->paidTwice($order, $payment);
             }
 
-            return [$order->refresh(), $isNew];
+            return [$order->refresh(), $isNew, $this->refunds->outstanding($order)];
         }, 3);
 
         if (! $isNew) {
@@ -299,8 +299,8 @@ class BoxOffice
         }
 
         if ($order->status === OrderStatus::Overbooked) {
-            SendNotice::tell($order->id, 'overbooked');
-            SendNotice::tell($order->id, 'overbooked_seller', $order->sale->seller->email);
+            SendNotice::tell($order->id, 'overbooked', null, ['owed_cent' => $owed]);
+            SendNotice::tell($order->id, 'overbooked_seller', $order->sale->seller->email, ['owed_cent' => $owed]);
         }
 
         if ($order->status !== OrderStatus::Paid) {

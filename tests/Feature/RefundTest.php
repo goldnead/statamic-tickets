@@ -4,6 +4,7 @@ use Goldnead\BrandContext\Sending\BrandMailer;
 use Goldnead\StatamicPayments\Events\PaymentPaid;
 use Goldnead\StatamicPayments\Models\Payment;
 use Goldnead\StatamicPayments\Support\Chargebacks;
+use Goldnead\StatamicPayments\Support\Money;
 use Goldnead\StatamicPayments\Support\RefundRequests;
 use Goldnead\StatamicPayments\Support\Refunds as PaymentRefunds;
 use Goldnead\Tickets\Actions\CancelTickets;
@@ -296,6 +297,26 @@ it('waits with "done" until the refund that pays the debt is through', function 
     expect($order->validTickets()->pluck('id')->all())->toBe([$other->id])->and($order->fresh()->problem)->toBeNull();
 });
 
+it('takes no amount as paid that was not on the screen', function () {
+    $order = $this->paidOrder($this->sale(), [2]);
+    app(Refunds::class)->cancel($order, [$order->tickets[0]->id]);
+    $this->provider->settleRefund(failed: true);
+    app(PaymentRefunds::class)->releaseFailed($order->payment(), $this->provider->refunds[0]);
+    $this->provider->refundsLater = true;
+    refundOneOnThePaymentsScreen($order);
+    // The question is on the screen while the second try is under way, so it names no amount.
+    $amount = Money::display(1500, 'EUR');
+    $seen = $order->fresh()->state();
+    expect(app(Refunds::class)->problem($order->fresh()))->not->toContain($amount);
+
+    // That one comes to nothing as well, and only then somebody says yes.
+    app(PaymentRefunds::class)->releaseFailed($order->payment(), ['failed' => true] + $this->provider->refunds[1]);
+
+    expect(app(Refunds::class)->done($order, $seen))->toBeFalse()
+        ->and(app(Refunds::class)->problem($order->fresh()))->toContain($amount)
+        ->and(app(Refunds::class)->done($order, $order->fresh()->state()))->toBeTrue();
+});
+
 it('is done with an overbooked order whose refund came back and was paid by hand', function () {
     $order = $this->paidOrder($this->sale(), [2]);
     $order->tickets()->update(['status' => TicketStatus::Released]);
@@ -309,20 +330,31 @@ it('is done with an overbooked order whose refund came back and was paid by hand
     // Nobody is offered to send the money again.
     expect($order->fresh()->status)->toBe(OrderStatus::Refunded)
         ->and(app(CancelTickets::class)->visibleTo($order->fresh()))->toBeFalse();
+
+    // Somebody sends it all the same, and that one comes back. The buyer still has the first.
+    app(PaymentRefunds::class)->record($order->payment(), 3000, 're_dashboard');
+    app(PaymentRefunds::class)->releaseFailed($order->payment(), ['id' => 're_dashboard', 'amount' => 3000]);
+    expect($order->fresh()->status)->toBe(OrderStatus::Refunded)->and($order->fresh()->problem)->toBeNull();
 });
 
-it('still owes the rest of an overbooked order when only a part came back', function () {
+it('names what the buyer of an overbooked order still gets, and is done with all of it', function (bool $isSentAgain, int $owed) {
     $order = $this->paidOrder($this->sale(), [2]);
     $order->tickets()->update(['status' => TicketStatus::Released]);
     $order->forceFill(['status' => OrderStatus::Overbooked])->save();
     refundOneOnThePaymentsScreen($order);
+    $this->provider->settleRefund(failed: true);
     app(PaymentRefunds::class)->releaseFailed($order->payment(), $this->provider->refunds[0]);
+    $isSentAgain && refundOneOnThePaymentsScreen($order);
+
+    // Not only what came back. The other 15 € have never been sent, and nobody would ask for them any more.
+    expect(app(Refunds::class)->problem($order->fresh()))->toContain(Money::display($owed, 'EUR'))
+        ->and($order->fresh()->status)->toBe(OrderStatus::Overbooked);
 
     app(Refunds::class)->done($order, $order->fresh()->state());
 
-    // 15 € were paid by hand. The other 15 € have never been sent.
-    expect($order->fresh()->status)->toBe(OrderStatus::Overbooked)->and($order->fresh()->settled_cent)->toBe(1500);
-});
+    expect($order->fresh()->status)->toBe(OrderStatus::Refunded)
+        ->and($order->fresh()->settled_cent)->toBe($owed)->and(app(Refunds::class)->problem($order->fresh()))->toBeNull();
+})->with(['a part came back' => [false, 3000], 'and was sent once more' => [true, 1500]]);
 
 it('remembers a goodwill refund that came back until somebody has dealt with it', function () {
     $order = $this->paidOrder($this->sale(), [2]);

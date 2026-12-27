@@ -145,7 +145,7 @@ return [
     'checked_in' => 'Eingelassen',
     'erased' => 'Name gelöscht',
     'not_mailed' => 'E-Mail fehlt',
-    'refunded' => 'davon :amount erstattet',
+    'refunded' => 'davon :amount zurück',
     'refund_open' => 'Erstattung unklar',
     'refund_under_way' => 'Erstattung läuft',
     'problem' => [
@@ -156,6 +156,7 @@ return [
         'used_and_refunded' => 'Geld zurück, Karte war schon benutzt',
         'not_told' => 'Nachricht nicht verschickt',
     ],
+    'problem_owed' => ':problem (noch offen: :amount)',
     'all_cancelled' => 'storniert',
     'inactive' => 'nicht im Angebot',
 

@@ -37,7 +37,7 @@ class SettleProblem extends Action
     public function confirmationText()
     {
         return __('tickets::cp.action.settle_confirm', [
-            'problem' => $this->items->map(fn (Order $order) => __('tickets::cp.problem.'.$order->problem))->unique()->join(', '),
+            'problem' => $this->items->map(fn (Order $order) => app(Refunds::class)->problem($order))->unique()->join(', '),
         ]);
     }
 

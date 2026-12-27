@@ -3,6 +3,7 @@
 namespace Goldnead\Tickets\Mail;
 
 use Carbon\CarbonImmutable;
+use Goldnead\StatamicPayments\Support\Money;
 use Goldnead\Tickets\Models\Order;
 use Illuminate\Mail\Mailable;
 use Illuminate\Mail\Mailables\Address;
@@ -65,7 +66,8 @@ class Notice extends Mailable
             'event' => $sale->title(),
             'when' => $sale->when(),
             'number' => $this->order->number(),
-            'total' => $this->order->total(),
+            // The bank may have been quicker and taken a part of it.
+            'total' => isset($words['owed_cent']) ? Money::display((int) $words['owed_cent'], $this->order->currency) : $this->order->total(),
             'seller' => $sale->seller->name,
         ];
     }

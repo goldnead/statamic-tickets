@@ -193,7 +193,8 @@ same kind of ticket once more on the payments screen, or pay by bank transfer an
 both: the payments screen does not know what was paid by hand and still offers the refund.
 
 A red mark such as "refund failed" or "paid twice" stays on an order until the next refund works or
-somebody picks **Mark as done**.
+somebody picks **Mark as done**. If the buyer is still owed money, the mark says how much. Pay all of it
+before you mark it as done: that amount is noted as paid, and nobody is asked for it again.
 
 ### Overbooked orders
 

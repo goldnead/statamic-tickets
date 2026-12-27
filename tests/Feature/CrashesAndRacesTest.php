@@ -594,6 +594,19 @@ it('says so when the bank takes a part of a second payment before anybody heard 
     expect($order->fresh()->problem)->toBeNull();
 });
 
+it('asks nobody to pay back a second payment the bank has taken without saying how much', function (bool $isKnown) {
+    $order = $this->paidOrder($this->sale(), [1]);
+    $second = $order->payment()->replicate(['checkout_key'])->forceFill(['provider_id' => 'tr_second']);
+    $second->save();
+    $isKnown && event(new PaymentPaid($second));
+    expect($order->fresh()->problem)->toBe($isKnown ? 'paid_twice' : null);
+
+    app(Chargebacks::class)->record($second, 'chb_1');
+    $this->artisan('tickets:release')->assertSuccessful();
+
+    expect($order->fresh()->problem)->toBeNull()->and($order->validTickets()->count())->toBe(1);
+})->with(['after the order was marked' => true, 'before anybody heard of it' => false]);
+
 it('finds a second payment nobody told us about, and says so once', function () {
     $order = $this->paidOrder($this->sale(), [1]);
     $second = $order->payment()->replicate(['checkout_key'])->forceFill(['provider_id' => 'tr_second']);

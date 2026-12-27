@@ -47,6 +47,6 @@ return [
     ],
     'overbooked_seller' => [
         'subject' => 'Please refund: order :number for :event',
-        'body' => 'a payment of :total arrived when no seats were left for :event on :when. Order :number by :name did not get any tickets. Please refund the money, or raise the number of seats and arrange a new order.',
+        'body' => 'a payment arrived when no seats were left for :event on :when. Order :number by :name did not get any tickets. Please refund :total, or raise the number of seats and arrange a new order.',
     ],
 ];

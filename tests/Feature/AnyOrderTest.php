@@ -4,6 +4,7 @@ use Goldnead\StatamicPayments\Events\PaymentPaid;
 use Goldnead\StatamicPayments\Models\Payment;
 use Goldnead\StatamicPayments\Models\PaymentItem;
 use Goldnead\StatamicPayments\Support\Chargebacks;
+use Goldnead\StatamicPayments\Support\Money;
 use Goldnead\StatamicPayments\Support\RefundRequests;
 use Goldnead\StatamicPayments\Support\Refunds as PaymentRefunds;
 use Goldnead\Tickets\Door;
@@ -82,9 +83,10 @@ final class Story
     public function left(?Payment $payment = null): int
     {
         $payment ??= $this->payment();
+        $taken = DB::table('payment_chargebacks')->where('payment_id', $payment->id);
 
-        return $payment->amount_cent - $payment->refunded_cent
-            - (int) DB::table('payment_chargebacks')->where('payment_id', $payment->id)->sum('amount_cent');
+        // Zero is a bank that does not say how much, and that may be all of it.
+        return (clone $taken)->where('amount_cent', 0)->exists() ? 0 : $payment->amount_cent - $payment->refunded_cent - (int) $taken->sum('amount_cent');
     }
 
     public function step(): string
@@ -182,6 +184,7 @@ final class Story
             return 'chargeback: nothing left';
         }
 
+        $cent = $this->chance(10) ? 0 : $cent;
         $id = 'chb_'.++$this->number;
 
         if ($this->chance(30)) {
@@ -268,6 +271,7 @@ final class Story
         $told = $isTold ? '' : ', nobody told';
 
         if ($this->chance(50)) {
+            $cent = $this->chance(20) ? 0 : $cent;
             $isTold ? app(Chargebacks::class)->record($extra, $id, $cent) : $this->noteChargeback($extra, $id, $cent);
 
             return "chargeback {$cent} of the extra payment{$told}";
@@ -333,23 +337,17 @@ final class Story
             return 'done: no problem';
         }
 
-        $owed = max(0, $this->owed());
-
-        if ($problem === 'refund_came_back' && $order->status === OrderStatus::Overbooked) {
-            // The rest has never been sent, and the order goes on asking for it.
-            $cameBack = (int) DB::table('payment_refunds')->where('payment_id', $order->payment_id)->whereNotNull('reversed_at')->sum('amount_cent');
-            $owed = min($owed, max(0, $cameBack - $this->byHand));
-        }
+        // Whoever pays by hand pays what the screen says.
+        $owed = in_array($problem, ['rest_owed', 'refund_came_back'], true) ? max(0, $this->owed()) : 0;
+        $words = (string) app(Refunds::class)->problem($order);
 
         if (! app(Refunds::class)->done($order, $order->state())) {
             return "done: {$problem}, not yet";
         }
 
+        test()->assertSame($owed > 0, str_contains($words, Money::display($owed, $order->currency)), "\"{$words}\", and it is {$owed}".$this->tell());
         $this->done[] = $problem;
-
-        if (in_array($problem, ['rest_owed', 'refund_came_back'], true)) {
-            $this->byHand += $owed;
-        }
+        $this->byHand += $owed;
 
         return "done: {$problem}, {$owed} by hand";
     }
@@ -436,6 +434,7 @@ function expectMoneyToBeRight(Story $story, string $which): void
 
     test()->assertSame(0, DB::table('payment_refund_requests')->where('payment_id', $payment->id)->count(), $say('A refund is still open'));
     test()->assertSame(0, $valid->whereNotNull('refund_requested_at')->count(), $say('A ticket is still marked'));
+    test()->assertSame([$order->id => $payment->amount_cent - $left + $story->byHand], app(Refunds::class)->returned(collect([$order])), $say('What the buyer has back'));
 
     if (($extra = $story->extra()) !== null && $story->left($extra) > 0) {
         test()->assertContains('paid_twice', [...$problems, ...$story->done], $say('Paid twice, and nobody says so'));

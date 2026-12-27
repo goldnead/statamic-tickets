@@ -48,6 +48,6 @@ return [
     ],
     'overbooked_seller' => [
         'subject' => 'Bitte erstatten: Bestellung :number für :event',
-        'body' => 'eine Zahlung über :total kam an, als für :event am :when keine Plätze mehr frei waren. Die Bestellung :number von :name hat keine Karten bekommen. Bitte das Geld erstatten oder die Plätze erhöhen und eine neue Bestellung vereinbaren.',
+        'body' => 'eine Zahlung kam an, als für :event am :when keine Plätze mehr frei waren. Die Bestellung :number von :name hat keine Karten bekommen. Bitte :total erstatten oder die Plätze erhöhen und eine neue Bestellung vereinbaren.',
     ],
 ];

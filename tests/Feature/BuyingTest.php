@@ -1,7 +1,10 @@
 <?php
 
+use Goldnead\StatamicPayments\Events\PaymentPaid;
 use Goldnead\StatamicPayments\Models\Payment;
 use Goldnead\StatamicPayments\Support\Catalogue;
+use Goldnead\StatamicPayments\Support\Chargebacks;
+use Goldnead\StatamicPayments\Support\Money;
 use Goldnead\Tickets\Enums\OrderStatus;
 use Goldnead\Tickets\Enums\TicketStatus;
 use Goldnead\Tickets\Exceptions\OrderRefused;
@@ -318,6 +321,31 @@ it('says so when money arrives for a hall that is full', function () {
     Mail::assertSent(Notice::class, fn (Notice $mail) => $mail->kind === 'overbooked' && $mail->hasTo('gast@example.test'));
     Mail::assertSent(Notice::class, fn (Notice $mail) => $mail->kind === 'overbooked_seller' && $mail->hasTo('chor@example.test'));
     $this->get($lateOrder->url())->assertOk()->assertDontSee('<svg', false);
+});
+
+it('asks the seller of a full hall only for what the bank has not taken yet', function () {
+    Mail::fake();
+    $sale = $this->sale(['capacity' => 2]);
+    $this->order($sale, [2], 'late');
+    $late = $this->lastOrder();
+    $this->provider->closes = false;
+    $this->travel(26)->hours();
+    $this->artisan('tickets:release');
+    $this->paidOrder($sale, [2], 'quick');
+
+    // The first we hear of the payment is that the bank has taken a part of it back.
+    $late->payment()->forceFill(['status' => Payment::STATUS_PAID, 'paid_at' => now()])->save();
+    app(Chargebacks::class)->record($late->payment(), 'chb_1', 1000);
+    event(new PaymentPaid($late->payment()));
+
+    expect($late->fresh()->status)->toBe(OrderStatus::Overbooked)->and($late->fresh()->problem)->toBe('rest_owed');
+    foreach (['overbooked', 'overbooked_seller'] as $kind) {
+        Mail::assertSent(Notice::class, function (Notice $mail) use ($kind) {
+            $text = $mail->content()->with['text'];
+
+            return $mail->kind === $kind && str_contains($text, Money::display(2000, 'EUR')) && ! str_contains($text, Money::display(3000, 'EUR'));
+        });
+    }
 });
 
 it('keeps the sale when the e-mail cannot be sent', function () {

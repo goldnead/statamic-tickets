@@ -145,7 +145,7 @@ return [
     'checked_in' => 'Checked in',
     'erased' => 'Name erased',
     'not_mailed' => 'E-mail missing',
-    'refunded' => ':amount of it refunded',
+    'refunded' => ':amount of it returned',
     'refund_open' => 'Refund unclear',
     'refund_under_way' => 'Refund under way',
     'problem' => [
@@ -156,6 +156,7 @@ return [
         'used_and_refunded' => 'Money returned, ticket already used',
         'not_told' => 'Message not sent',
     ],
+    'problem_owed' => ':problem (:amount still owed)',
     'all_cancelled' => 'cancelled',
     'inactive' => 'not offered',
 

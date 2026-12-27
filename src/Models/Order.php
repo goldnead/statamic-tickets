@@ -141,6 +141,8 @@ class Order extends Model
             $this->tickets()->toBase()->get(['id', 'status', 'cancel_reason', 'refund_id']),
             $payments,
             DB::table('payment_chargebacks')->whereIn('payment_id', $payments->pluck('id'))->orderBy('id')->pluck('amount_cent', 'id'),
+            // While one is under way the screen does not say how much is owed.
+            DB::table('payment_refund_requests')->whereIn('payment_id', $payments->pluck('id'))->orderBy('payment_id')->pluck('token'),
         ]));
     }
 

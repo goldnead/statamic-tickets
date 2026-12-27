@@ -111,6 +111,36 @@ it('says how much of an overbooked order has gone back', function () {
     expect($refunded())->toBe(__('tickets::cp.refunded', ['amount' => Money::display(2000, 'EUR')]));
 });
 
+it('says how much the buyer has back and what is still owed, whoever sent it', function () {
+    $this->signIn();
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [2]);
+    $row = fn () => $this->getJson(cp_route('tickets.show', ['ticketSale' => $sale->id]))->assertOk()->json('data.0');
+    $back = fn (int $cent) => __('tickets::cp.refunded', ['amount' => Money::display($cent, 'EUR')]);
+
+    app(PaymentRefunds::class)->record($order->payment(), 500, 're_goodwill');
+    expect($row()['refunded'])->toBe($back(500))->and($row()['problem'])->toBeNull();
+
+    app(Chargebacks::class)->record($order->payment(), 'chb_1', 1000);
+    $question = $this->postJson(cp_route('tickets.orders.actions.bulk'), ['selections' => [$order->id], 'context' => []])->assertOk()->json();
+    expect($row()['refunded'])->toBe($back(1500))
+        ->and($row()['problem'])->toContain(Money::display(1500, 'EUR'))
+        ->and(collect($question)->firstWhere('handle', 'tickets_settle')['confirmationText'])->toContain(Money::display(1500, 'EUR'));
+
+    app(Refunds::class)->done($order, $order->fresh()->state());
+    expect($row()['refunded'])->toBe($back(3000))->and($row()['problem'])->toBeNull();
+});
+
+it('takes it that all of the money is back when the bank does not say how much', function () {
+    $this->signIn();
+    $order = $this->paidOrder($this->sale(), [2]);
+
+    app(Chargebacks::class)->record($order->payment(), 'chb_1');
+
+    expect($this->getJson(cp_route('tickets.show', ['ticketSale' => $order->sale_id]))->assertOk()->json('data.0.refunded'))
+        ->toBe(__('tickets::cp.refunded', ['amount' => Money::display(3000, 'EUR')]));
+});
+
 it('shows a refund that takes its time, and a problem until somebody has dealt with it', function () {
     $this->signIn();
     $sale = $this->sale();

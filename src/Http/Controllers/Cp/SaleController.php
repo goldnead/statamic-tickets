@@ -252,8 +252,10 @@ class SaleController extends Controller
             ->orderBy($sort, $request->input('order') === 'asc' ? 'asc' : 'desc')->orderByDesc('id')
             ->paginate(max(1, min(500, $request->integer('perPage', (int) config('tickets.cp.per_page', 50)))));
 
+        $returned = app(Refunds::class)->returned($page->getCollection());
+
         return [
-            'data' => array_map(fn (Order $order) => $this->order($order), $page->items()),
+            'data' => array_map(fn (Order $order) => $this->order($order, $returned[$order->id]), $page->items()),
             'meta' => [
                 'columns' => $this->orderColumns(),
                 'activeFilterBadges' => [],
@@ -268,16 +270,12 @@ class SaleController extends Controller
     }
 
     /** @return array<string, mixed> */
-    private function order(Order $order): array
+    private function order(Order $order, int $returned): array
     {
         $valid = $order->tickets->where('status', TicketStatus::Valid);
         $isMarked = $order->tickets->whereNotNull('refund_requested_at')->isNotEmpty();
-        $refunded = match ($order->status) {
-            OrderStatus::Refunded => $order->total_cent,
-            // Has no tickets to go by, and somebody may pay the rest by hand.
-            OrderStatus::Overbooked => app(Refunds::class)->returned($order),
-            default => (int) $order->tickets->where('cancel_reason', 'refunded')->sum('price_cent'),
-        };
+        // Before 0.2.1 nobody wrote down what had been paid by hand.
+        $refunded = $order->status === OrderStatus::Refunded ? $order->total_cent : $returned;
 
         [$label, $color] = match (true) {
             // Takes a day or two with most providers, and nobody has to do anything.
@@ -303,7 +301,7 @@ class SaleController extends Controller
             'created_at' => $order->created_at?->copy()->setTimezone($order->sale->occurrence->effectiveTimezone())->format('d.m.Y H:i'),
             'status' => $label,
             'color' => $color,
-            'problem' => $order->problem === null ? null : __('tickets::cp.problem.'.$order->problem),
+            'problem' => app(Refunds::class)->problem($order),
             'not_mailed' => $order->status === OrderStatus::Paid && $order->mailed_at === null && $order->email !== null && $valid->isNotEmpty(),
             'url' => $order->url(),
         ];
