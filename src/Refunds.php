@@ -76,12 +76,14 @@ class Refunds
 
         // Closed at the door from here on, so nobody walks in on a ticket whose
         // money is on its way back.
-        [$payment, $tickets] = DB::transaction(function () use ($order, $ticketIds): array {
+        [$order, $payment, $tickets] = DB::transaction(function () use ($order, $ticketIds): array {
             // Looked at before the tickets, and not again. If somebody refunds
             // on the payments screen from here on, payments sees that ours is
             // out of date and refuses, instead of sending the money twice.
             $payment = $this->hold($order->payment_id);
-            Order::query()->whereKey($order->id)->lockForUpdate()->first();
+            // As it is now. In a refund for many orders it was loaded long ago,
+            // and somebody may have paid it by hand since.
+            $order = Order::query()->whereKey($order->id)->lockForUpdate()->firstOrFail();
 
             // One at a time, however old the other one is. Payments does not
             // take a second one either, and this way every ticket that is
@@ -102,7 +104,7 @@ class Refunds
 
             Ticket::query()->whereKey($tickets->modelKeys())->update(['refund_requested_at' => Order::now()]);
 
-            return [$payment, $tickets];
+            return [$order, $payment, $tickets];
         }, 3);
 
         // An overbooked order has no valid ticket, only money to give back.

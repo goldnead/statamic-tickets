@@ -73,24 +73,34 @@ class SendNotice implements ShouldQueue
         // The queue can be late, and somebody quicker. What is not true any
         // more is not sent: nobody is asked for money that is back, on its way,
         // or has been seen to.
+        if ($this->kind === 'moved' || str_ends_with($this->kind, '_seller')) {
+            $refunds->closeDoor($order->payment_id);
+            $order->refresh();
+        }
+
+        $isMarked = in_array(Str::beforeLast($this->kind, '_seller'), explode(',', (string) $order->getRawOriginal('problem')), true);
+
         if ($this->kind === 'overbooked_seller') {
             $data['owed_cent'] = $order->status === OrderStatus::Overbooked && ! $refunds->hasToWait($order) ? $refunds->outstanding($order) : 0;
         }
 
         if ($this->kind === 'refund_failed_seller' && ($failed = $order->failedRefunds())->isNotEmpty()) {
-            $data['tickets'] = $failed->map(fn (Ticket $ticket) => $ticket->type->name.' '.$ticket->shortCode())->join(', ');
+            // Without those somebody is trying again. If that fails as well,
+            // there is another e-mail.
+            $data['tickets'] = $failed->whereNull('refund_requested_at')
+                ->map(fn (Ticket $ticket) => $ticket->type->name.' '.$ticket->shortCode())->join(', ');
         }
 
         if ($this->kind === 'moved') {
             // A refund that is under way can come to nothing, so whoever waits
             // for one hears about the new time as well.
-            $refunds->closeDoor($order->payment_id);
             $data['all_valid'] = $order->validTickets()->count() === $order->goodTickets()->count();
         }
 
         $isDone = match ($this->kind) {
             'overbooked_seller' => $data['owed_cent'] === 0,
-            'refund_failed_seller', 'refund_came_back_seller' => ! in_array(Str::beforeLast($this->kind, '_seller'), explode(',', (string) $order->getRawOriginal('problem')), true),
+            'refund_failed_seller' => ! $isMarked || ($data['tickets'] ?? '') === '',
+            'refund_came_back_seller' => ! $isMarked,
             'moved' => $order->sale->occurrence->isCancelled() || $order->validTickets()->whereNull('cancel_reason')->doesntExist(),
             default => false,
         };

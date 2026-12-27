@@ -379,6 +379,49 @@ it('remembers a refund that failed until that ticket is refunded, whatever becom
     Mail::assertNotSent(Notice::class);
 });
 
+it('asks for no second try of a refund while that one is under way', function (bool $onPaymentsScreen) {
+    $order = $this->paidOrder($this->sale(), [2]);
+    [$again, $waiting] = $order->tickets->all();
+    $this->provider->refundFails = 'rejected';
+    rescue(fn () => app(Refunds::class)->cancel($order, $onPaymentsScreen ? [$again->id] : null), report: false);
+    $this->provider->refundFails = null;
+    $this->provider->refundsLater = true;
+    $onPaymentsScreen ? refundOneOnThePaymentsScreen($order) : app(Refunds::class)->cancel($order, [$again->id]);
+    $send = fn () => dispatch_sync(new SendNotice($order->id, 'refund_failed_seller', 'chor@example.test'));
+
+    Mail::fake();
+    $send();
+    // The other one still needs somebody, when it was to go as well.
+    Mail::assertSent(Notice::class, $onPaymentsScreen ? 0 : 1);
+    $onPaymentsScreen || Mail::assertSent(Notice::class, fn (Notice $mail) => str_contains($mail->content()->with['text'], $waiting->shortCode())
+        && ! str_contains($mail->content()->with['text'], $again->shortCode()));
+    expect($order->fresh()->problem)->toBe('refund_failed');
+
+    // That one comes to nothing as well, and then the seller hears of it.
+    Mail::fake();
+    $this->travel(1)->days();
+    $this->provider->settleRefund(failed: true);
+    $this->artisan('tickets:refunds');
+    $this->artisan('tickets:release');
+    Mail::assertSent(Notice::class, fn (Notice $mail) => str_contains($mail->content()->with['text'], $again->shortCode()));
+})->with(['ticket screen' => [false], 'payments screen' => [true]]);
+
+it('sends no money that somebody has paid by hand since the order was loaded', function () {
+    $order = $this->paidOrder($this->sale(), [2]);
+    $order->tickets()->update(['status' => TicketStatus::Released]);
+    $order->forceFill(['status' => OrderStatus::Overbooked])->save();
+    app(Refunds::class)->cancel($order->fresh());
+    app(PaymentRefunds::class)->releaseFailed($order->payment(), $this->provider->refunds[0]);
+
+    // One of many in a refund for all of them, and its turn comes late.
+    $loaded = $order->fresh();
+    app(Refunds::class)->done($order, $order->fresh()->state());
+
+    expect(app(Refunds::class)->cancel($loaded))->toBe(0)
+        ->and($this->provider->refunds)->toHaveCount(1)
+        ->and($order->fresh()->status)->toBe(OrderStatus::Refunded);
+});
+
 it('remembers the free ticket as well that could not be cancelled along with the others', function () {
     $sale = $this->sale([], [['name' => 'Normalpreis', 'price_cent' => 1500], ['name' => 'Kind', 'price_cent' => 0]]);
     $order = $this->paidOrder($sale, [1, 1]);
