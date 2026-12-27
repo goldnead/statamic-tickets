@@ -212,6 +212,25 @@ it('sends nobody to pay by hand while a refund is open, whatever it is for', fun
     }, true],
 ]);
 
+it('calls a refund unclear only until the provider has said that it has it', function () {
+    $this->signIn();
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [2]);
+    $status = fn () => $this->getJson(cp_route('tickets.show', ['ticketSale' => $sale->id]))->assertOk()->json('data.0.status');
+    [$this->provider->refundFails, $this->provider->refundsLater] = ['lost', true];
+    rescue(fn () => app(Refunds::class)->cancel($order, [$order->tickets[0]->id]), report: false);
+    $this->travel(20)->minutes();
+    expect($status())->toBe(__('tickets::cp.refund_open'));
+
+    // It takes the provider a day or two, and nobody has to look at it any more.
+    $this->artisan('tickets:refunds')->assertSuccessful();
+    expect($status())->toBe(__('tickets::cp.refund_under_way'));
+
+    $this->provider->settleRefund();
+    $this->artisan('tickets:refunds')->assertSuccessful();
+    expect($status())->toBe(OrderStatus::Paid->label())->and($order->validTickets()->count())->toBe(1);
+});
+
 it('names every order it is about to mark as done, and what each buyer still gets', function () {
     $this->signIn();
     $sale = $this->sale();

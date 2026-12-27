@@ -41,6 +41,8 @@ Run `php artisan migrate` after the update.
 - The list said "paid" while a refund was under way for a ticket that had been cancelled before, or for the
   second of two payments. It said "overbooked, please refund" when nobody knew whether that refund had gone
   through. It says "refund under way" or "refund unclear" now, so that nobody pays by hand as well.
+- A refund whose answer was lost stayed "unclear" until it was through, although the provider had said in the
+  meantime that it was working on it.
 - When the bank had taken back a part of a payment before the order turned out to be overbooked, the e-mails
   still promised the buyer, and asked of the seller, the whole amount.
 - When the bank took back a second payment without saying how much, the order stayed "paid twice".

@@ -709,6 +709,10 @@ class Refunds
     /**
      * What somebody has to look at, in words. With the amount when it is about
      * money, because that is what {@see self::done()} takes as paid.
+     *
+     * ponytail: a handful of queries for each order that is owed money, and
+     * there are only a few of those. Fetch them for the whole page like open()
+     * and returned() if a list ever has hundreds.
      */
     public function problem(Order $order): ?string
     {
@@ -1003,11 +1007,14 @@ class Refunds
 
         // Under the brand of the payment, like a notice from the provider:
         // others on this site listen as well.
-        Brands::runFor((int) $payment->brand_id, function () use ($history, $bookings, $payment): void {
+        Brands::runFor((int) $payment->brand_id, function () use ($history, $bookings, $payment, $request): void {
             foreach ($history as $refund) {
                 match (true) {
                     $refund['failed'] ?? false => $bookings->releaseFailed($payment, $refund),
-                    $refund['pending'] ?? false => null,
+                    // The answer that was lost: the provider has it. Payments
+                    // writes that down in the same way when it gets one.
+                    $refund['pending'] ?? false => ($refund['token'] ?? null) === $request->token
+                        && DB::table('payment_refund_requests')->where('token', $request->token)->whereNull('reference')->update(['reference' => $refund['id']]),
                     default => $bookings->fromProvider($payment, $refund),
                 };
             }
