@@ -42,12 +42,14 @@ class PersonalData implements ContributesPersonalData, ErasesPersonalData
             'email' => $order->email,
             'event' => $order->sale->title(),
             'starts_at' => $order->sale->occurrence->starts_at->toIso8601String(),
+            'event_status' => $order->sale->occurrence->status->value,
             'status' => $order->status->value,
             'total' => $order->total(),
             'ordered_at' => $order->created_at?->toIso8601String(),
             'tickets' => $order->tickets->map(fn (Ticket $ticket) => [
                 'type' => $ticket->type->name,
                 'status' => $ticket->status->value,
+                'refund_requested_at' => $ticket->refund_requested_at?->toIso8601String(),
                 'checked_in_at' => $ticket->checked_in_at?->toIso8601String(),
             ])->all(),
         ])->all()];

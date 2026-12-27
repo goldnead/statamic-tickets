@@ -58,6 +58,9 @@ php artisan migrate
 php artisan up
 ```
 
+If you have published the views or the translations, your copies stay as they are. The `CHANGELOG.md` names
+the ones that have changed. Take the changes over before `php artisan up`.
+
 ## Usage
 
 ### The first sale

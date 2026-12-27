@@ -35,7 +35,7 @@
         @if ($status === 'held')
             {{-- The provider's notice can take a moment longer than the buyer's way back. --}}
             <meta http-equiv="refresh" content="5">
-            @if ($payUrl && ! $isOff)<a class="button plain" href="{{ $payUrl }}">{{ __('tickets::public.pay') }}</a>@endif
+            @if ($payUrl)<a class="button plain" href="{{ $payUrl }}">{{ __('tickets::public.pay') }}</a>@endif
         @elseif ($status === 'released' && ! $isOff)
             <a class="button" href="{{ $sale->url() }}">{{ __('tickets::public.again') }}</a>
         @endif

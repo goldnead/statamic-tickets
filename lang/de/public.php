@@ -35,14 +35,14 @@ return [
     'status' => [
         'held' => 'Die Zahlung ist noch offen. Die Plätze sind bis :time Uhr reserviert. Diese Seite aktualisiert sich von selbst.',
         'paid' => 'Vielen Dank. Die Karten sind auch per E-Mail unterwegs an :email.',
-        'released' => 'Die Bestellung wurde nicht bezahlt, die Plätze sind wieder frei. Es wurde nichts abgebucht.',
+        'released' => 'Es ist keine Zahlung angekommen, und die Plätze sind wieder frei. Ist eine Überweisung schon unterwegs, bitte nicht neu bestellen: Sobald sie ankommt, gibt es die Karten, wenn noch Plätze frei sind. Sonst wird das Geld erstattet.',
         'overbooked' => 'Die Zahlung kam erst an, als keine Plätze mehr frei waren. Es gibt deshalb keine Karten, und das Geld wird erstattet.',
         'refunded' => 'Die Zahlung kam erst an, als keine Plätze mehr frei waren. Das Geld ist auf dem Weg zurück. Das dauert meistens ein paar Werktage.',
     ],
     // Dasselbe, wenn der Termin abgesagt ist.
     'status_off' => [
         'held' => 'Diese Bestellung bitte nicht mehr bezahlen. Ist die Zahlung schon unterwegs, wird das Geld erstattet.',
-        'released' => 'Die Bestellung wurde nicht bezahlt. Es wurde nichts abgebucht.',
+        'released' => 'Es ist keine Zahlung angekommen. Ist sie schon unterwegs, wird das Geld erstattet.',
         'overbooked' => 'Es gibt keine Karten, und das Geld wird erstattet.',
         'refunded' => 'Es gibt keine Karten. Das Geld ist auf dem Weg zurück. Das dauert meistens ein paar Werktage.',
     ],

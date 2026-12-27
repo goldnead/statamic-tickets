@@ -22,7 +22,8 @@ class OrderController extends Controller
             'order' => $order,
             'sale' => $order->sale,
             'seller' => $order->sale->seller,
-            'payUrl' => $order->payment()?->meta['checkout_url'] ?? null,
+            // Here and not in the view, because a site can have its own copy of that.
+            'payUrl' => $order->sale->occurrence->isCancelled() ? null : $order->payment()?->meta['checkout_url'] ?? null,
         ]);
     }
 }

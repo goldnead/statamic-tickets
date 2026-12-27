@@ -12,6 +12,15 @@ Stop the queue worker before the update, run `php artisan migrate`, and start it
 still runs 0.2.0 cannot read the e-mails 0.2.1 puts in the queue. The README has the steps under
 "Updating".
 
+If you have published the views or the translations, these have changed:
+
+- `public/order-form.blade.php` has to send the field `seen`, or nobody can order.
+- `public/order.blade.php` shows no codes and does not lead to a new order when the date has been called off.
+- `public/door.blade.php` says that the date has been called off.
+- `mail.php`: `moved`, `called_off`, `overbooked`, `overbooked_seller`, `refund_failed_seller` and
+  `refund_came_back_seller`. The old texts promise things that are not true for everybody.
+- `public.php`: `status.released`. The old text says that nothing was charged.
+
 ### Changed
 
 - A payment that arrives after the date has been called off gets no tickets any more. The order is marked
@@ -41,6 +50,9 @@ still runs 0.2.0 cannot read the e-mails 0.2.1 puts in the queue. The README has
 - When somebody was still paying while the date was called off, their order ended up paid after **Refund
   everybody** had been pressed. The buyer was promised a refund, and nobody told the seller.
 - The page of an unpaid order still led to the payment, or to a new order, after the date had been called off.
+- The page of an order whose reservation had ended said that nothing was charged, and offered a new order, also
+  when a bank transfer was on its way. It says now what happens to that money.
+- The personal data of an account left out that a date had been called off or a refund was under way.
 - The guest list as CSV called tickets valid after the date had been called off.
 - `tickets:forget` removed the name and the address from an order whose date had been called off and whose
   money had not gone back yet.

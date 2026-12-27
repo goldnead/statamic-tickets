@@ -55,6 +55,8 @@ it('asks for the money back that arrives after the date was called off', functio
     }
     expect($order->fresh()->status)->toBe($isSwept ? OrderStatus::Released : OrderStatus::Held);
     Mail::assertNothingSent();
+    // A bank transfer can be on its way.
+    $this->get($order->url())->assertOk()->assertSee('the money will be refunded')->assertDontSee('Nothing was charged');
 
     $this->providerSays(Payment::STATUS_PAID);
 
@@ -283,6 +285,19 @@ it('forgets nobody who is still waiting for the money of a date that was called 
     app(Refunds::class)->cancel($waiting->fresh());
     $this->artisan('tickets:forget')->assertSuccessful();
     expect($waiting->fresh()->name)->toBeNull();
+});
+
+it('answers with what became of the date and of the refund', function () {
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [2]);
+    $this->provider->refundsLater = true;
+    app(Refunds::class)->cancel($order, [$order->tickets[0]->id]);
+    $sale->occurrence->cancel();
+
+    $answer = (new PersonalData)->collect(User::make()->email('gast@example.test'))['orders'][0];
+    expect($answer['event_status'])->toBe('cancelled')
+        ->and($answer['tickets'][0]['refund_requested_at'])->not->toBeNull()
+        ->and($answer['tickets'][1]['refund_requested_at'])->toBeNull();
 });
 
 it('answers for one person and forgets one person', function () {
