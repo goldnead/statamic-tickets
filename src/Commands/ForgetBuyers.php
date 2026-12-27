@@ -5,6 +5,7 @@ namespace Goldnead\Tickets\Commands;
 use Goldnead\Tickets\Enums\OrderStatus;
 use Goldnead\Tickets\Models\Order;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\DB;
 use Statamic\Console\RunsInPlease;
 
 class ForgetBuyers extends Command
@@ -30,6 +31,9 @@ class ForgetBuyers extends Command
             ->where('status', '!=', OrderStatus::Overbooked->value)
             ->where(fn ($query) => $query->whereNull('problem')->orWhere('problem', 'not_told'))
             ->whereDoesntHave('tickets', fn ($query) => $query->whereNotNull('refund_requested_at'))
+            // Or will be, if this refund comes to nothing.
+            ->where(fn ($query) => $query->whereNull('payment_id')
+                ->orWhereNotIn('payment_id', DB::table('payment_refund_requests')->select('payment_id')))
             ->whereHas('sale.occurrence', fn ($query) => $query
                 ->whereRaw('coalesce(ends_at, starts_at) < ?', [Order::now()->subDays($days)->toDateTimeString()])));
 

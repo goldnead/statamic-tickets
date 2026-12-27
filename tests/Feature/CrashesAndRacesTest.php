@@ -20,6 +20,7 @@ use Illuminate\Database\Events\TransactionCommitted;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Str;
 
 /*
 | Two things at the same moment, or a server that breaks off halfway. What can
@@ -328,6 +329,30 @@ it('leaves a used ticket alone while its money is on the way, and when it comes 
         ->and($sale->fresh()->taken)->toBe(1);
 });
 
+it('says so when the refund of a used ticket comes to nothing, and forgets nobody before', function () {
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [1]);
+    $ticket = $order->tickets[0];
+    app(Door::class)->scan($sale, $ticket->code);
+    $this->provider->refundsLater = true;
+    refundOneOnThePaymentsScreen($order);
+    $this->travelTo($sale->occurrence->starts_at->addDays(200));
+
+    $this->artisan('tickets:forget')->assertSuccessful();
+    expect($order->fresh()->name)->not->toBeNull();
+
+    $this->artisan('tickets:release')->assertSuccessful();
+    // The wrong tap can still be taken back.
+    expect(app(Door::class)->search($sale, 'Gerda')[0]['admits'])->toBeTrue();
+
+    $this->provider->settleRefund(failed: true);
+    $this->artisan('tickets:refunds')->assertSuccessful();
+    $this->travel(20)->minutes();
+    $this->artisan('tickets:release')->assertSuccessful();
+
+    expect($order->fresh()->problem)->toBe('refund_failed')->and($ticket->fresh()->admits())->toBeTrue();
+});
+
 it('keeps a lost refund with the ticket it was for, whenever the notice comes', function () {
     $sale = $this->sale();
     $order = $this->paidOrder($sale, [2]);
@@ -523,6 +548,13 @@ it('says so when the refund of the second of two payments comes back', function 
 
     app(PaymentRefunds::class)->releaseFailed($second->fresh(), ['id' => 're_second', 'amount' => 1500]);
     expect($order->fresh()->problem)->toBe('paid_twice')->and($order->validTickets()->count())->toBe(1);
+
+    // Another try is on its way. If that comes to nothing, only the mark says so.
+    DB::table('payment_refund_requests')->insert(['payment_id' => $second->id, 'token' => (string) Str::uuid(), 'reference' => 're_again',
+        'lines' => '[]', 'amount_cent' => 1500, 'created_at' => now()]);
+    expect(app(Refunds::class)->done($order->fresh(), $order->fresh()->state()))->toBeFalse()
+        ->and($order->fresh()->problem)->toBe('paid_twice');
+    DB::table('payment_refund_requests')->delete();
 
     app(Chargebacks::class)->record($second->fresh(), 'chb_1', 1500);
     expect($order->fresh()->problem)->toBeNull()->and($order->validTickets()->count())->toBe(1);

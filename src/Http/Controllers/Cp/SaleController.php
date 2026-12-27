@@ -93,7 +93,7 @@ class SaleController extends Controller
                 ['label' => __('tickets::cp.sold'), 'value' => $sold.' / '.$sale->capacity],
                 ['label' => __('tickets::cp.reserved'), 'value' => $sale->taken - $sold],
                 ['label' => __('tickets::cp.free'), 'value' => $sale->free()],
-                ['label' => __('tickets::cp.revenue'), 'value' => Money::display((int) (clone $valid)->whereNull('cancel_reason')->sum('price_cent'), Quote::currency())],
+                ['label' => __('tickets::cp.revenue'), 'value' => Money::display(app(Refunds::class)->revenue($sale), Quote::currency())],
                 ['label' => __('tickets::cp.checked_in'), 'value' => (clone $valid)->whereNotNull('checked_in_at')->count()],
             ],
             'types' => $sale->types->map(fn (TicketType $type) => [
@@ -176,17 +176,23 @@ class SaleController extends Controller
         return back()->with('success', __('tickets::cp.door_renewed'));
     }
 
-    public function refundAll(int $ticketSale): RedirectResponse
+    public function refundAll(Refunds $refunds, int $ticketSale): RedirectResponse
     {
         $sale = $this->find($ticketSale);
 
         // For a concert that takes place this would be a very expensive click.
         abort_unless($sale->occurrence->isCancelled(), 409);
 
-        $orders = $this->refundable($sale)->orderBy('id')->pluck('id');
-        $orders->each(fn (int $id) => RefundOrder::dispatch($id));
+        // One refund after the other. An order with one under way keeps its
+        // button until somebody presses it again.
+        [$waiting, $orders] = $this->refundable($sale)->orderBy('id')->get()
+            ->partition(fn (Order $order) => $refunds->isUnderWay($order));
+        $orders->each(fn (Order $order) => RefundOrder::dispatch($order->id));
 
-        return back()->with('success', trans_choice('tickets::cp.refunds_started', $orders->count()));
+        return back()->with('success', implode(' ', array_filter([
+            $orders->isEmpty() ? null : trans_choice('tickets::cp.refunds_started', $orders->count()),
+            $waiting->isEmpty() ? null : trans_choice('tickets::cp.refunds_waiting', $waiting->count()),
+        ])));
     }
 
     public function guests(int $ticketSale): StreamedResponse

@@ -58,10 +58,10 @@ class Ticket extends Model
         return $this->belongsTo(TicketType::class);
     }
 
-    /** Whether this ticket opens the door. A refund under way already closes it. */
+    /** Whether this ticket opens the door, or has. A refund under way already closes it, but nobody is sent out again. */
     public function admits(): bool
     {
-        return $this->status === TicketStatus::Valid && $this->refund_requested_at === null;
+        return $this->status === TicketStatus::Valid && ($this->refund_requested_at === null || $this->checked_in_at !== null);
     }
 
     /** The end of the code, for lists. Enough to tell two apart, not enough to get in. */

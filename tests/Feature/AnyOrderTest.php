@@ -440,6 +440,8 @@ function expectMoneyToBeRight(Story $story, string $which): void
     }
 
     $isTooMuch = $story->owed() > 0;
+    $price = (int) $valid->whereIn('cancel_reason', [null, 'chargeback'])->sum('price_cent');
+    test()->assertSame(max(0, min($price, $left - $story->byHand)), app(Refunds::class)->revenue($order->sale), $say('Revenue'));
 
     if ($isTooMuch) {
         test()->assertTrue($isMoney($problems), $say("{$story->owed()} is owed and nobody says so"));

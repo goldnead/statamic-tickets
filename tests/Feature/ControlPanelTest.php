@@ -2,7 +2,9 @@
 
 use Goldnead\BrandContext\Models\Brand;
 use Goldnead\StatamicPayments\Support\Chargebacks;
+use Goldnead\StatamicPayments\Support\Money;
 use Goldnead\StatamicPayments\Support\Refunds as PaymentRefunds;
+use Goldnead\Tickets\Door;
 use Goldnead\Tickets\Enums\OrderStatus;
 use Goldnead\Tickets\Mail\TicketsMail;
 use Goldnead\Tickets\Models\Sale;
@@ -146,6 +148,38 @@ it('refunds everybody, but only when the date is called off', function () {
     $refund()->assertRedirect();
     expect($this->provider->refunds)->toHaveCount(2);
 });
+
+it('says which orders have to wait when everybody is refunded', function () {
+    $this->signIn();
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [2], 'browser-1');
+    $this->paidOrder($sale, [1], 'browser-2');
+    $this->provider->refundsLater = true;
+    app(Refunds::class)->cancel($order, [$order->tickets[0]->id]);
+    $sale->occurrence->cancel();
+    $refund = fn () => $this->post(cp_route('tickets.refund', ['ticketSale' => $sale->id]));
+
+    // Payments sends one refund after the other, so the second ticket has to wait.
+    $refund()->assertSessionHas('success', trans_choice('tickets::cp.refunds_started', 1).' '.trans_choice('tickets::cp.refunds_waiting', 1));
+    expect($this->provider->refunds)->toHaveCount(2)
+        ->and(__('tickets::cp.refunds_waiting'))->not->toContain('tickets::');
+
+    unset($this->provider->refunds[0]['pending']);
+    app(PaymentRefunds::class)->fromProvider($order->payment(), $this->provider->refunds[0]);
+    $refund()->assertSessionHas('success', trans_choice('tickets::cp.refunds_started', 1));
+    expect($this->provider->refunds)->toHaveCount(3);
+});
+
+it('counts what the bank has left for a used ticket as revenue', function (int $cent, string $revenue) {
+    $this->signIn();
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [2]);
+    app(Door::class)->scan($sale, $order->tickets[0]->code);
+    app(Chargebacks::class)->record($order->payment(), 'chb_1', $cent);
+
+    $this->get(cp_route('tickets.show', ['ticketSale' => $sale->id]))->assertOk()
+        ->assertInertia(fn ($page) => $page->where('figures.3.value', Money::display((int) $revenue, 'EUR')));
+})->with(['the other ticket' => [1500, '1500'], 'more than that' => [2000, '1000'], 'everything' => [3000, '0'], 'less, the rest is owed' => [500, '1500']]);
 
 it('writes a guest list no spreadsheet will run', function () {
     $this->signIn();

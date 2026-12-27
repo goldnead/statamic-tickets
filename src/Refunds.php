@@ -15,8 +15,10 @@ use Goldnead\Tickets\Enums\TicketStatus;
 use Goldnead\Tickets\Exceptions\RefundFailed;
 use Goldnead\Tickets\Jobs\SendNotice;
 use Goldnead\Tickets\Models\Order;
+use Goldnead\Tickets\Models\Sale;
 use Goldnead\Tickets\Models\Ticket;
 use Goldnead\Tickets\Support\Seats;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -444,6 +446,11 @@ class Refunds
                 return false;
             }
 
+            // The refund of the other one may come to nothing, and nobody would hear of it.
+            if ($problem === self::TWICE && $order->payments()->whereKeyNot($order->payment_id)->get()->contains(fn (Payment $extra) => $this->isAsked($extra))) {
+                return false;
+            }
+
             if ($problem === self::CAME_BACK || $problem === self::REST) {
                 if ($payment === null || $this->isAsked($payment)) {
                     return false;
@@ -629,9 +636,46 @@ class Refunds
      */
     private function owed(Order $order, Payment $payment): int
     {
-        $paidFor = $order->validTickets()->get()->where('cancel_reason', '!=', 'refunded')->sum('price_cent');
+        return $this->left($payment) - $order->settled_cent - (int) $this->paidFor($order->tickets()->getQuery())->sum('price_cent');
+    }
 
-        return $this->left($payment) - $order->settled_cent - $paidFor;
+    /**
+     * Tickets somebody has paid for, or nobody would be inside on them.
+     *
+     * @param  Builder<Ticket>  $tickets
+     * @return Builder<Ticket>
+     */
+    private function paidFor(Builder $tickets): Builder
+    {
+        return $tickets->where('status', TicketStatus::Valid->value)->where('price_cent', '>', 0)
+            ->where(fn ($query) => $query->whereNull('cancel_reason')->orWhere('cancel_reason', '!=', 'refunded'));
+    }
+
+    /** What the tickets of a sale have brought in, as far as the seller still has it. */
+    public function revenue(Sale $sale): int
+    {
+        $cent = (int) $this->paidFor($sale->tickets()->getQuery())->sum('price_cent');
+
+        // Only where money has gone back can there be less than the tickets cost.
+        $payments = Payment::query()->withoutGlobalScopes()->where('refunded_cent', '>', 0)
+            ->orWhereIn('id', DB::table('payment_chargebacks')->select('payment_id'));
+
+        Order::query()->where('sale_id', $sale->id)->whereIn('payment_id', $payments->select('id'))
+            ->whereHas('tickets', fn (Builder $query) => $this->paidFor($query))
+            ->eachById(function (Order $order) use (&$cent): void {
+                $payment = $order->payment();
+
+                if ($payment === null) {
+                    return;
+                }
+
+                $price = (int) $this->paidFor($order->tickets()->getQuery())->sum('price_cent');
+                // A bank that does not say how much has taken all of it, as far as anybody knows.
+                $isUnknown = $this->isChargedBack($payment) && $this->taken($payment) === 0;
+                $cent -= $isUnknown ? $price : min($price, max(0, -$this->owed($order, $payment)));
+            });
+
+        return $cent;
     }
 
     /**
@@ -734,6 +778,9 @@ class Refunds
      *
      * Tickets marked before count as its own, and only what is missing is added.
      *
+     * Used ones are marked as well. Nobody is kept out by it, but without a mark
+     * {@see self::reopen()} would not notice that their refund came to nothing.
+     *
      * @param  int|null  $only  The payment to look at.
      */
     public function follow(?int $only = null): void
@@ -756,7 +803,7 @@ class Refunds
 
                 $order->validTickets()
                     ->where(fn ($query) => $query->whereKey($tickets)->when($isAll, fn ($query) => $query->orWhere('price_cent', '>', 0)))
-                    ->whereNull('refund_requested_at')->whereNull('checked_in_at')
+                    ->whereNull('refund_requested_at')->whereNull('cancel_reason')
                     ->update(['refund_requested_at' => Order::now()]);
             }, 3);
         }

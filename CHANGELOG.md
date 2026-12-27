@@ -55,7 +55,13 @@ Run `php artisan migrate` after the update.
   became of the tickets.
 - When an order was paid and refunded before it heard of either, its seats stayed reserved for a day.
 - Taking a check-in back in the same moment as a chargeback could end in a database error.
-- The revenue of a sale still counted used tickets whose money had gone back.
+- The revenue of a sale still counted used tickets whose money had gone back. It is what the seller still
+  has for the tickets now, also after the bank took back only a part.
+- When the refund of a used ticket came to nothing at the provider, nobody was told. The order is marked
+  "refund failed" now, like for any other ticket.
+- **Refund everybody** said nothing about orders with an earlier refund still under way, whose other
+  tickets were not refunded. It says how many have to wait.
+- `tickets:forget` keeps the name of a buyer while a refund is under way.
 - An overbooked order could not be refunded any more after a part of it had been.
 - When the e-mail about a refund could not be sent, the refund was shown as failed.
 - After a double click whose first request failed, the second one could lead to a payment page for

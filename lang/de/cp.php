@@ -175,6 +175,7 @@ return [
     'refund_all_text' => 'Eine Bestellung ist noch nicht erstattet.|:count Bestellungen sind noch nicht erstattet.',
     'refund_all_confirm' => 'Eine Bestellung wird storniert und das Geld zurückgeschickt. Das lässt sich nicht zurücknehmen.|:count Bestellungen werden storniert und das Geld zurückgeschickt. Das lässt sich nicht zurücknehmen.',
     'refunds_started' => 'Eine Erstattung läuft.|:count Erstattungen laufen.',
+    'refunds_waiting' => 'Eine Bestellung muss warten, weil für sie schon eine frühere Erstattung läuft. Bitte in ein paar Tagen noch einmal drücken.|:count Bestellungen müssen warten, weil für sie schon eine frühere Erstattung läuft. Bitte in ein paar Tagen noch einmal drücken.',
     'refund' => [
         'not_possible' => 'Diese Bestellung lässt sich von hier aus nicht erstatten. Bitte beim Zahlungsanbieter nachsehen.',
         'refused' => 'Die Erstattung ging nicht durch, es ist kein Geld geflossen. Die Karten gelten weiter. Warum, sagt der Zahlungsanbieter.',
