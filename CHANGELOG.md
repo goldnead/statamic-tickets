@@ -59,6 +59,8 @@ Run `php artisan migrate` after the update.
   has for the tickets now, also after the bank took back only a part.
 - When the refund of a used ticket came to nothing at the provider, nobody was told. The order is marked
   "refund failed" now, like for any other ticket, also when the server breaks off while it is noted.
+- A ticket whose refund never got to the provider stayed blocked for as long as a refund of another ticket
+  of the same order was under way.
 - A refund of the second of two payments whose answer was lost is looked up at the provider every hour,
   like any other.
 - **Refund everybody** said nothing about orders with an earlier refund still under way, whose other

@@ -490,7 +490,9 @@ class Refunds
      *
      * From the ticket screen they are marked. From the payments screen it is only
      * known how many of each kind: first come those that are still owed because
-     * an earlier refund came back, then the newest unused ones.
+     * an earlier refund came back, then the newest unused ones. When a try on the
+     * ticket screen has just broken off, its tickets are the ones: somebody chose
+     * them, and has asked for their money again on the other screen.
      *
      * @param  Collection<int, int>  $refunded  type id => number
      * @param  int|null  $refundId  The booking, once there is one. What went with it before counts.
@@ -775,8 +777,10 @@ class Refunds
             $reopened += (int) DB::transaction(function () use ($order, $isOld): bool {
                 $payment = $this->hold($order->payment_id);
                 Order::query()->whereKey($order->id)->lockForUpdate()->first();
+                // By now another refund may be open, for other tickets.
+                $onTheirWay = $payment === null ? [] : $this->onTheirWay($order, $payment);
 
-                if ($this->isAsked($payment) || $order->tickets()->where($isOld)->update(['refund_requested_at' => null]) === 0) {
+                if ($order->tickets()->where($isOld)->whereKeyNot($onTheirWay)->update(['refund_requested_at' => null]) === 0) {
                     return false;
                 }
 
@@ -808,23 +812,34 @@ class Refunds
                 // Held, so that the refund is not booked between the two looks
                 // and then counted in both.
                 $payment = $this->hold($paymentId);
-                $request = DB::table('payment_refund_requests')->where('payment_id', $paymentId)->first();
                 $order = Order::query()->where('payment_id', $paymentId)->where('status', OrderStatus::Paid->value)->first();
 
-                if ($payment === null || $request === null || $order === null) {
+                if ($payment === null || $order === null) {
                     return;
                 }
 
-                $tickets = $this->ticketsFor($order, $this->perType($order, $payment, collect($this->lines($request->lines))));
-                // The rest may have gone back without a name on it.
-                $isAll = $payment->refunded_cent + $request->amount_cent >= $payment->amount_cent;
-
-                $order->validTickets()
-                    ->where(fn ($query) => $query->whereKey($tickets)->when($isAll, fn ($query) => $query->orWhere('price_cent', '>', 0)))
+                $order->validTickets()->whereKey($this->onTheirWay($order, $payment))
                     ->whereNull('refund_requested_at')->whereNull('cancel_reason')
                     ->update(['refund_requested_at' => Order::now()]);
             }, 3);
         }
+    }
+
+    /** @return list<int> The tickets whose money goes back with the refund that is open now. The caller holds the payment. */
+    private function onTheirWay(Order $order, Payment $payment): array
+    {
+        $request = DB::table('payment_refund_requests')->where('payment_id', $payment->getKey())->first();
+
+        if ($request === null) {
+            return [];
+        }
+
+        $tickets = $this->ticketsFor($order, $this->perType($order, $payment, collect($this->lines($request->lines))));
+
+        // The rest may have gone back without a name on it.
+        return $payment->refunded_cent + $request->amount_cent < $payment->amount_cent
+            ? $tickets
+            : [...$tickets, ...$order->validTickets()->where('price_cent', '>', 0)->pluck('id')->all()];
     }
 
     /**

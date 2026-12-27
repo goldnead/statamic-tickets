@@ -246,6 +246,35 @@ it('closes the door for a second kind of ticket while the first one is marked', 
     expect(app(Door::class)->scan($sale, $reduced->code)['result'])->toBe('cancelled');
 });
 
+it('opens the door again for a ticket whose refund never got out, while another one is under way', function (array $quantities, Closure $refund) {
+    $order = $this->paidOrder($this->sale(), $quantities);
+    [$lost, $other] = $order->tickets->all();
+    $this->provider->refundFails = 'timeout';
+    rescue(fn () => app(Refunds::class)->cancel($order, [$lost->id]), report: false);
+    $this->provider->refundFails = null;
+    $this->provider->refundsLater = true;
+    $this->travel(16)->minutes();
+
+    $refund($order->fresh(), $other);
+    $this->artisan('tickets:release')->assertSuccessful();
+
+    expect($lost->fresh()->admits())->toBeTrue()
+        ->and($other->fresh()->admits())->toBeFalse()
+        ->and($order->fresh()->problem)->toBe('refund_failed');
+
+    // However long that takes, it is about the other one.
+    $this->travel(1)->days();
+    $this->artisan('tickets:release')->assertSuccessful();
+    $this->provider->settleRefund();
+    $this->artisan('tickets:refunds')->assertSuccessful();
+
+    expect($order->validTickets()->pluck('id')->all())->toBe([$lost->id])->and($lost->fresh()->admits())->toBeTrue();
+})->with([
+    'the same kind' => [[2], fn (Order $order, Ticket $other) => app(Refunds::class)->cancel($order, [$other->id])],
+    'another kind' => [[1, 1], fn (Order $order, Ticket $other) => app(Refunds::class)->cancel($order, [$other->id])],
+    'on the payments screen' => [[1, 1], fn (Order $order, Ticket $other) => refundOneOnThePaymentsScreen($order, $other->price_cent)],
+]);
+
 it('does not cancel another ticket for a refund that was lost and found', function () {
     $sale = $this->sale();
     $order = $this->paidOrder($sale, [2]);

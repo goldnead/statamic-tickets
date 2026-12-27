@@ -119,7 +119,8 @@ final class Story
     private function refundOnThePaymentsScreen(): string
     {
         $payment = $this->payment();
-        $item = $this->pick($payment->items->where('amount_cent', '>', 0)->values()->all());
+        // Sorted, or the same seed plays another story: the database gives them in the order of a random key.
+        $item = $this->pick($payment->items->where('amount_cent', '>', 0)->sortBy('id')->values()->all());
         $this->provider->refundFails = $this->pick([null, null, null, 'timeout', 'lost']);
         $this->provider->refundsLater = $this->chance(50);
         $how = ($this->provider->refundFails ?? 'answered').($this->provider->refundsLater ? ', later' : '');
@@ -469,8 +470,9 @@ function expectMoneyToBeRight(Story $story, string $which): void
         test()->assertNotContains('used_and_refunded', $problems, $say('Nobody is inside for nothing any more'));
     }
 
-    // Every refund that names tickets has them, and each ticket went once.
-    if (! $story->isChargedBack()) {
+    // Every refund that names tickets has them, and each ticket went once. Unless one was paid by hand
+    // and then on the payments screen as well, which the README warns of.
+    if (! $story->isChargedBack() && ! in_array('refund_came_back', $story->done, true)) {
         foreach (DB::table('payment_refunds')->where('payment_id', $payment->id)->whereNull('reversed_at')->whereNotNull('lines')->get() as $booking) {
             $quantity = array_sum(array_column(json_decode($booking->lines, true), 'quantity'));
             test()->assertSame($quantity, $tickets->where('refund_id', $booking->id)->where('price_cent', '>', 0)->count(), $say("Refund {$booking->reference} and its tickets"));
