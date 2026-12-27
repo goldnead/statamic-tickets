@@ -12,6 +12,8 @@ return new class extends Migration
             // The row in `payment_refunds` this ticket was paid back with. When
             // that refund fails after all, this is the ticket it was for.
             $table->unsignedBigInteger('refund_id')->nullable()->index();
+            // The last one came to nothing, and nobody has seen to it yet.
+            $table->boolean('refund_failed')->default(false);
         });
 
         Schema::table('ticket_orders', function (Blueprint $table): void {
@@ -26,7 +28,7 @@ return new class extends Migration
     {
         Schema::table('event_tickets', function (Blueprint $table): void {
             $table->dropIndex(['refund_id']);
-            $table->dropColumn('refund_id');
+            $table->dropColumn(['refund_id', 'refund_failed']);
         });
         Schema::table('ticket_orders', fn (Blueprint $table) => $table->dropColumn('settled_cent'));
     }

@@ -75,6 +75,24 @@ it('does not call tickets valid that are not any more when the e-mail about a ne
     'refunded' => [fn (Order $order) => app(Refunds::class)->cancel($order)],
 ]);
 
+it('promises no entry at the new time with a ticket whose refund is under way', function (int $refunded, bool $onPaymentsScreen) {
+    $sale = $this->sale();
+    $order = $this->paidOrder($sale, [2]);
+    $this->provider->refundsLater = true;
+    $onPaymentsScreen
+        ? refundOneOnThePaymentsScreen($order, quantity: $refunded)
+        : app(Refunds::class)->cancel($order, $order->tickets->take($refunded)->modelKeys());
+    Mail::fake();
+
+    $sale->occurrence->reschedule($sale->occurrence->starts_at->addDay());
+
+    // The refund can still come to nothing, so the news goes out all the same.
+    Mail::assertSent(Notice::class, 1);
+    Mail::assertSent(Notice::class, fn (Notice $mail) => $mail->kind === 'moved'
+        && str_contains($mail->content()->with['text'], __('tickets::mail.moved.some_valid'))
+        && ! str_contains($mail->content()->with['text'], __('tickets::mail.moved.valid')));
+})->with(['one of two' => [1], 'all of them' => [2]])->with(['ticket screen' => [false], 'payments screen' => [true]]);
+
 it('does not let a date go that somebody has ordered for', function () {
     $sale = $this->sale();
     $this->order($sale, [1]);

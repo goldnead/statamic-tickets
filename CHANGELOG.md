@@ -48,6 +48,10 @@ Run `php artisan migrate` after the update.
 - An e-mail that asks the seller for a refund and was stuck in the queue is no longer sent when the refund
   has been made in the meantime, and it asks for the rest when a part has. The one about a new time is not sent
   either when the date has been called off or the tickets have been refunded since.
+- When a refund failed and another ticket of the same order was refunded after that, the mark "refund failed"
+  went away, and nobody was reminded of the first ticket. It stays now until that ticket is refunded or
+  somebody marks it as done, and the next refund on the payments screen takes that ticket first.
+- The e-mail about a new time said that the tickets stay valid, also when a refund of them was under way.
 - When the bank took back a second payment without saying how much, the order stayed "paid twice".
 - **Send tickets again** could write an old address back into an order that had been corrected or erased
   while the form was open. Nothing is sent now, and you are asked to look again.

@@ -69,6 +69,7 @@ class Notice extends Mailable
             // The bank may have been quicker and taken a part of it.
             'total' => isset($words['owed_cent']) ? Money::display((int) $words['owed_cent'], $this->order->currency) : $this->order->total(),
             'seller' => $sale->seller->name,
+            'valid' => __('tickets::mail.moved.'.(($words['all_valid'] ?? true) ? 'valid' : 'some_valid')),
         ];
     }
 }

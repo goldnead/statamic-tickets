@@ -465,8 +465,13 @@ function expectMoneyToBeRight(Story $story, string $which): void
 
     // Who believes one of these pays by hand, and the buyer has the money already.
     if ($left <= 0 || ($story->isChargedBack() && ! $isTooMuch)) {
-        test()->assertSame([], array_intersect(['rest_owed', 'refund_came_back', 'refund_failed'], $problems), $say('It says pay, and nothing is owed'));
+        test()->assertSame([], array_intersect(['rest_owed', 'refund_came_back'], $problems), $say('It says pay, and nothing is owed'));
+        test()->assertSame(0, $valid->whereNull('cancel_reason')->where('price_cent', '>', 0)->where('refund_failed', true)->count(), $say('It says refund, and nothing is left'));
     }
+
+    // Another refund that works does not make up for it.
+    $hasFailed = $valid->whereNull('cancel_reason')->contains('refund_failed', true);
+    test()->assertSame($hasFailed, in_array('refund_failed', $problems, true), $say('A refund that failed'));
 
     // Somebody has a ticket and the seller has no money for it. A goodwill refund does that.
     $goodwill = (int) DB::table('payment_refunds')->where('payment_id', $payment->id)->whereNull('reversed_at')->whereNull('lines')->sum('booked_cent');

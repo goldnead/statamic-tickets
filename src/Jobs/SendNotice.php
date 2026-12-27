@@ -6,6 +6,7 @@ use Goldnead\BrandContext\Sending\BrandMailer;
 use Goldnead\Tickets\Enums\OrderStatus;
 use Goldnead\Tickets\Mail\Notice;
 use Goldnead\Tickets\Models\Order;
+use Goldnead\Tickets\Models\Ticket;
 use Goldnead\Tickets\Refunds;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -76,11 +77,21 @@ class SendNotice implements ShouldQueue
             $data['owed_cent'] = $order->status === OrderStatus::Overbooked && ! $refunds->hasToWait($order) ? $refunds->outstanding($order) : 0;
         }
 
+        if ($this->kind === 'refund_failed_seller' && ($failed = $order->failedRefunds())->isNotEmpty()) {
+            $data['tickets'] = $failed->map(fn (Ticket $ticket) => $ticket->type->name.' '.$ticket->shortCode())->join(', ');
+        }
+
+        if ($this->kind === 'moved') {
+            // A refund that is under way can come to nothing, so whoever waits
+            // for one hears about the new time as well.
+            $refunds->closeDoor($order->payment_id);
+            $data['all_valid'] = $order->validTickets()->count() === $order->goodTickets()->count();
+        }
+
         $isDone = match ($this->kind) {
             'overbooked_seller' => $data['owed_cent'] === 0,
             'refund_failed_seller', 'refund_came_back_seller' => ! in_array(Str::beforeLast($this->kind, '_seller'), explode(',', (string) $order->getRawOriginal('problem')), true),
-            // It says that the tickets stay valid.
-            'moved' => $order->sale->occurrence->isCancelled() || $order->validTickets()->doesntExist(),
+            'moved' => $order->sale->occurrence->isCancelled() || $order->validTickets()->whereNull('cancel_reason')->doesntExist(),
             default => false,
         };
 

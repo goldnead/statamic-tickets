@@ -88,6 +88,12 @@ class Order extends Model
         return $this->tickets()->with('type')->get()->filter(fn (Ticket $ticket) => $ticket->isGood())->values();
     }
 
+    /** @return Collection<int, Ticket> The ones somebody wanted to refund and could not, until it works or somebody has seen to it. */
+    public function failedRefunds(): Collection
+    {
+        return $this->validTickets()->where('refund_failed', true)->whereNull('cancel_reason')->with('type')->get();
+    }
+
     public function payment(): ?Payment
     {
         return $this->payment_id === null ? null : Payment::query()->withoutGlobalScopes()->find($this->payment_id);
@@ -138,7 +144,7 @@ class Order extends Model
 
         return hash('sha256', (string) json_encode([
             $this->getRawOriginal('problem'),
-            $this->tickets()->toBase()->get(['id', 'status', 'cancel_reason', 'refund_id']),
+            $this->tickets()->toBase()->get(['id', 'status', 'cancel_reason', 'refund_id', 'refund_failed']),
             $payments,
             DB::table('payment_chargebacks')->whereIn('payment_id', $payments->pluck('id'))->orderBy('id')->pluck('amount_cent', 'id'),
             // While one is under way the screen does not say how much is owed.

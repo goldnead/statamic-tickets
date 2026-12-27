@@ -21,6 +21,7 @@ use Illuminate\Support\Carbon;
  * @property Carbon|null $cancelled_at
  * @property string|null $cancel_reason On a used ticket: it stays valid, but its money is gone.
  * @property int|null $refund_id The booking in statamic-payments it was paid back with.
+ * @property bool $refund_failed {@see Order::failedRefunds()}
  * @property Order $order
  * @property TicketType $type
  */
@@ -34,6 +35,7 @@ class Ticket extends Model
         'price_cent' => 'integer',
         'checked_in_at' => 'datetime',
         'refund_requested_at' => 'datetime',
+        'refund_failed' => 'boolean',
         'cancelled_at' => 'datetime',
     ];
 

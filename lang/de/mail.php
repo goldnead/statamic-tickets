@@ -16,7 +16,9 @@ return [
     ],
     'moved' => [
         'subject' => 'Neuer Termin: :event',
-        'body' => ':event ist verlegt. Der neue Termin ist :when. Bisher war es :previous. Die Karten gelten weiter. Wer am neuen Termin nicht kann, antwortet bitte auf diese E-Mail.',
+        'body' => ':event ist verlegt. Der neue Termin ist :when. Bisher war es :previous. :valid Wer am neuen Termin nicht kann, antwortet bitte auf diese E-Mail.',
+        'valid' => 'Die Karten gelten weiter.',
+        'some_valid' => 'Karten, für die gerade eine Erstattung läuft, gelten nicht. Alle anderen gelten weiter.',
     ],
     'called_off' => [
         'subject' => 'Abgesagt: :event',

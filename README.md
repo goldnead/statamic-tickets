@@ -175,9 +175,10 @@ nobody knows whether the money went (the connection broke in the middle), the ti
 and the order says "refund unclear". Within the hour, or when you try again after 15 minutes, the
 package asks the provider and sorts it out.
 
-A refund started on the payments screen is followed as well: it closes the door at once for the newest
-unused tickets of that kind. One made in the provider's own dashboard cancels the tickets when it
-returns the whole amount. Any smaller amount, such as 5 € for a bad seat, leaves them valid.
+A refund started on the payments screen is followed as well: it closes the door at once for the tickets
+of that kind whose refund has failed before, or else for the newest unused ones. One made in the
+provider's own dashboard cancels the tickets when it returns the whole amount. Any smaller amount, such
+as 5 € for a bad seat, leaves them valid.
 
 **Refund here and not in Mollie's dashboard.** Mollie says nothing about a refund made there until it is
 carried out, usually on the next working day, and until then the tickets open the door. Somebody who
@@ -192,8 +193,8 @@ their seats may be sold. The order says "refund came back" and the seller gets a
 same kind of ticket once more on the payments screen, or pay by bank transfer and mark it as done. Not
 both: the payments screen does not know what was paid by hand and still offers the refund.
 
-A red mark such as "refund failed" or "paid twice" stays on an order until the next refund works or
-somebody picks **Mark as done**. If the buyer is still owed money, the mark says how much. Pay all of it
+A red mark such as "refund failed" or "paid twice" stays on an order until that money has gone back or
+somebody picks **Mark as done**. A refund of another ticket does not take it off. If the buyer is still owed money, the mark says how much. Pay all of it
 before you mark it as done: that amount is noted as paid, and nobody is asked for it again. After a
 refund without a ticket, such as those 5 € for a bad seat, it names none, because only you know what
 that one was for.

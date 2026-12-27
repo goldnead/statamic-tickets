@@ -15,7 +15,9 @@ return [
     ],
     'moved' => [
         'subject' => 'New date: :event',
-        'body' => ':event has been moved. The new date is :when. It was :previous. The tickets stay valid. If the new date does not work, please reply to this e-mail.',
+        'body' => ':event has been moved. The new date is :when. It was :previous. :valid If the new date does not work, please reply to this e-mail.',
+        'valid' => 'The tickets stay valid.',
+        'some_valid' => 'Tickets with a refund under way are not valid. All others stay valid.',
     ],
     'called_off' => [
         'subject' => 'Cancelled: :event',

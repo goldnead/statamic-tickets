@@ -118,6 +118,7 @@ class Refunds
 
         if ($paid === []) {
             $this->void($order, $tickets->modelKeys(), 'cancelled');
+            ! $tickets->contains('refund_failed', true) || $this->settleFailed($order);
 
             return $tickets->count();
         }
@@ -208,7 +209,7 @@ class Refunds
 
             foreach ($tickets as $ticket) {
                 Ticket::query()->whereKey($ticket->id)->where('status', TicketStatus::Valid->value)
-                    ->update(['refund_requested_at' => $isOther ? $ticket->refund_requested_at : null]);
+                    ->update($isOther ? ['refund_requested_at' => $ticket->refund_requested_at] : ['refund_requested_at' => null, 'refund_failed' => true]);
             }
 
             if ($isOther && $payment !== null) {
@@ -374,6 +375,14 @@ class Refunds
         }, 3);
     }
 
+    /** The refund that has just worked may have been for other tickets than the one that failed. */
+    private function settleFailed(Order $order): void
+    {
+        if ($order->failedRefunds()->isEmpty()) {
+            $order->settle('refund_failed');
+        }
+    }
+
     /** Nobody is inside any more on a ticket whose money is gone. */
     private function settleUsed(Order $order): void
     {
@@ -431,7 +440,7 @@ class Refunds
             Log::notice('statamic-tickets: part of an order was refunded without naming tickets; they stay valid.', ['order' => $order->uuid]);
         }
 
-        $order->settle('refund_failed');
+        $this->settleFailed($order);
 
         // An amount without a ticket that came back is on no ticket. Only a
         // person knows when that one is dealt with, unless all of it is back.
@@ -484,6 +493,10 @@ class Refunds
                 }
             }
 
+            if ($problem === 'refund_failed') {
+                $order->tickets()->update(['refund_failed' => false]);
+            }
+
             $order->settle($problem);
 
             return true;
@@ -533,9 +546,10 @@ class Refunds
      *
      * From the ticket screen they are marked. From the payments screen it is only
      * known how many of each kind: first come those that are still owed because
-     * an earlier refund came back, then the newest unused ones. When a try on the
-     * ticket screen has just broken off, its tickets are the ones: somebody chose
-     * them, and has asked for their money again on the other screen.
+     * an earlier refund came back, then those whose refund failed, then the
+     * newest unused ones. When a try on the ticket screen has just broken off,
+     * its tickets are the ones: somebody chose them, and has asked for their
+     * money again on the other screen.
      *
      * @param  Collection<int, int>  $refunded  type id => number
      * @param  int|null  $refundId  The booking, once there is one. What went with it before counts.
@@ -555,6 +569,7 @@ class Refunds
                 ->sortByDesc(fn (Ticket $ticket) => [
                     $ticket->refund_requested_at?->getTimestamp() ?? 0,
                     $ticket->cancel_reason === self::CAME_BACK,
+                    $ticket->refund_failed,
                     $ticket->checked_in_at === null,
                     $ticket->id,
                 ])
@@ -627,7 +642,7 @@ class Refunds
 
             // The guest was there and the seller has the money again: as if
             // nothing had happened.
-            Ticket::query()->whereKey($used->modelKeys())->update(['cancel_reason' => null, 'refund_id' => null]);
+            Ticket::query()->whereKey($used->modelKeys())->update(['cancel_reason' => null, 'refund_id' => null, 'refund_failed' => false]);
             $this->settleUsed($order);
 
             // Remembered, so that the next refund pays these first.
@@ -891,16 +906,14 @@ class Refunds
                 Order::query()->whereKey($order->id)->lockForUpdate()->first();
                 // By now another refund may be open, for other tickets.
                 $onTheirWay = $payment === null ? [] : $this->onTheirWay($order, $payment);
-                $tickets = $order->tickets()->where($isOld)->whereKeyNot($onTheirWay)->with('type')->lockForUpdate()->get();
+                $tickets = $order->tickets()->where($isOld)->whereKeyNot($onTheirWay)->lockForUpdate()->get();
 
                 if ($tickets->isEmpty()) {
                     return false;
                 }
 
-                Ticket::query()->whereKey($tickets->modelKeys())->update(['refund_requested_at' => null]);
-                $this->report($order, 'refund_failed', [
-                    'tickets' => $tickets->map(fn (Ticket $ticket) => $ticket->type->name.' '.$ticket->shortCode())->join(', '),
-                ]);
+                Ticket::query()->whereKey($tickets->modelKeys())->update(['refund_requested_at' => null, 'refund_failed' => true]);
+                $this->report($order, 'refund_failed');
 
                 return true;
             }, 3);
@@ -1027,15 +1040,11 @@ class Refunds
         }
     }
 
-    /**
-     * Shown in the Control Panel until somebody has dealt with it, and sent to the seller.
-     *
-     * @param  array<string, scalar>  $data
-     */
-    private function report(Order $order, string $problem, array $data = []): void
+    /** Shown in the Control Panel until somebody has dealt with it, and sent to the seller. */
+    private function report(Order $order, string $problem): void
     {
         $order->flag($problem);
-        SendNotice::tell($order->id, $problem.'_seller', $order->sale->seller->email, $data);
+        SendNotice::tell($order->id, $problem.'_seller', $order->sale->seller->email);
     }
 
     /**
