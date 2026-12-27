@@ -23,6 +23,10 @@ If you have published the views or the translations, these have changed:
 - `cp.php`: `action.settle_confirm`, `refund.refused` and `refunded`. The first one matters most: **Mark as
   done** can note money as paid now, and only the new text says which order and how much.
 
+If somebody had paid an order twice under 0.2.0, "paid twice" shows up on it after the update, also when it had
+been marked as done before. 0.2.0 did not note which payment that was about. If the money has gone back by
+hand already, pick **Mark as done** once more.
+
 ### Changed
 
 - A payment that arrives after the date has been called off gets no tickets any more. The order is marked
@@ -140,7 +144,7 @@ If you have published the views or the translations, these have changed:
 - After a refund that came back, a chargeback left "refund came back" on the order, although the bank had
   taken the money. Whoever paid by hand then paid twice.
 - A connected Mollie account can no longer be disconnected while a refund of it is under way, whatever
-  became of the tickets.
+  became of the tickets, or on the later days of a date that lasts for several.
 - When an order was paid and refunded before it heard of either, its seats stayed reserved for a day.
 - Taking a check-in back in the same moment as a chargeback could end in a database error.
 - The revenue of a sale still counted used tickets whose money had gone back. It is what the seller still

@@ -273,17 +273,21 @@ class MollieConnect
     private function isInUse(Seller $seller): bool
     {
         $payments = Payment::query()->withoutGlobalScopes()
-            ->where('provider', ConnectedMollie::PROVIDER)->where('meta->ticket_seller', $seller->id)
-            // "Refund validity: 365 days", https://docs.mollie.com/docs/cards
-            // After that the account is of no use, whatever is still noted here.
-            ->where('created_at', '>', now()->subYear());
+            ->where('provider', ConnectedMollie::PROVIDER)->where('meta->ticket_seller', $seller->id);
+
+        // On its way back, whatever became of the tickets and however old the payment is.
+        if ((clone $payments)->whereIn('id', DB::table('payment_refund_requests')->where('created_at', '>', now()->subYear())->select('payment_id'))->exists()) {
+            return true;
+        }
+
+        // "Refund validity: 365 days", https://docs.mollie.com/docs/cards
+        // After that the account is of no use, whatever is still noted here.
+        $payments->where('created_at', '>', now()->subYear());
 
         $isUnsettled = (clone $payments)->where(fn ($query) => $query
             // A bank transfer stays open for 12 (+2) days, long after its seats
             // are back on sale: https://docs.mollie.com/docs/bank-transfer
             ->where(fn ($query) => $query->whereIn('status', [Payment::STATUS_INITIATED, Payment::STATUS_OPEN])->where('created_at', '>', now()->subDays(30)))
-            // On its way back, whatever became of the tickets.
-            ->orWhereIn('id', DB::table('payment_refund_requests')->select('payment_id'))
             // Paid, but the tickets did not go out. Mollie calls again.
             ->orWhere(fn ($query) => $query->where('status', Payment::STATUS_PAID)
                 ->whereNull('fulfilled_at')->whereNull('charged_back_at')->whereColumn('refunded_cent', '<', 'amount_cent')))
@@ -293,9 +297,9 @@ class MollieConnect
             return true;
         }
 
-        // Tickets that can still be used, or that were for nothing.
+        // Tickets that can still be used, or that were for nothing. As long as the door is open.
         $dates = Occurrence::query()->withoutGlobalScopes()
-            ->where('starts_at', '>', Order::now()->subDay())->orWhere('status', OccurrenceStatus::Cancelled->value);
+            ->whereRaw('coalesce(ends_at, starts_at) > ?', [Order::now()->subDay()->toDateTimeString()])->orWhere('status', OccurrenceStatus::Cancelled->value);
         $sales = Sale::query()->withoutGlobalScopes()->whereIn('occurrence_id', $dates->select('id'));
 
         return Order::query()->whereIn('payment_id', $payments->select('id'))->where(fn ($query) => $query

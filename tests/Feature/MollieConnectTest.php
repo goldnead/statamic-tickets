@@ -316,6 +316,19 @@ it('keeps the account as long as money is on its way, however long ago the date 
             'amount_cent' => 1500, 'lines' => '[]', 'created_at' => now(),
         ]);
     }],
+    'a refund that is not through, of a payment that has turned a year old since' => [function (Sale $sale) {
+        ($this->mollieSays)('paid');
+        $sale->occurrence->update(['starts_at' => now()->addDay()]);
+        $this->lastOrder()->payment()->forceFill(['created_at' => now()->subDays(360)])->save();
+        DB::table('payment_refund_requests')->insert([
+            'payment_id' => $this->lastOrder()->payment_id, 'token' => '00000000-0000-4000-8000-000000000002', 'reference' => 're_2',
+            'amount_cent' => 1500, 'lines' => '[]', 'created_at' => now(),
+        ]);
+    }],
+    'a date that is not over yet' => [function (Sale $sale) {
+        ($this->mollieSays)('paid');
+        $sale->occurrence->update(['starts_at' => now()->addDay(), 'ends_at' => now()->addDays(20)]);
+    }],
     'a bank transfer after the seats were let go' => [function (Sale $sale) {
         $sale->occurrence->update(['starts_at' => now()->addDay()]);
         app(BoxOffice::class)->release($this->lastOrder());
