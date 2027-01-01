@@ -116,7 +116,8 @@ so, and paid tickets go on sale by themselves afterwards.
 The keys to a connected account are stored encrypted with your `APP_KEY`. If you change it, keep the
 old one in `APP_PREVIOUS_KEYS`, or they cannot be read any more. An account cannot be disconnected or
 swapped while it is needed: until the dates with tickets sold are over and every payment and refund is
-done. For the same reason a sale keeps its seller once somebody has ordered.
+done, at the latest a year after the last payment or refund request. A sale, on the other hand, keeps
+its seller for good once somebody has ordered.
 
 `statamic-invoices` writes no invoice for these payments. The sale is the seller's, and so is the
 invoice. The revenue figures of `statamic-payments` leave them out as well.

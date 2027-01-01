@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Tag names, tag parameters, config keys,
 permissions and published views are part of the public API from the first release.
 
+## [Unreleased]
+
+### Fixed
+
+- The screen of a sale could show "-1 reserved" for a moment when somebody bought while it loaded.
+- The README and the two messages about a connected Mollie account now say that it is let go a year
+  after the last payment or refund request at the latest.
+
 ## [0.2.1] - 2026-12-27
 
 Stop the queue worker before the update, run `php artisan migrate`, and start it again. A worker that

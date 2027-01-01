@@ -46,8 +46,7 @@ class SaleController extends Controller
 
         return Inertia::render('tickets::Sales', [
             // ponytail: all sales in one go, sorted and searched in the browser. Page them on the server past a thousand.
-            'sales' => Sale::query()->with('occurrence', 'seller')
-                ->withCount(['tickets as sold' => fn ($query) => $query->where('status', TicketStatus::Valid->value)])
+            'sales' => $this->withSold(Sale::query()->with('occurrence', 'seller'))
                 ->get()->sortByDesc('occurrence.starts_at')->values()
                 ->map(fn (Sale $sale) => [
                     'id' => $sale->id,
@@ -70,7 +69,8 @@ class SaleController extends Controller
     /** @return Response|array<string, mixed> */
     public function show(Request $request, int $ticketSale): Response|array
     {
-        $sale = $this->find($ticketSale);
+        // Taken and sold in one query: a purchase between two would show "-1 reserved".
+        $sale = $this->withSold(Sale::query()->with('occurrence', 'seller', 'types.sale'))->findOrFail($ticketSale);
 
         // The listing asks this address again for every search and page.
         if ($request->wantsJson() && ! $request->header('X-Inertia')) {
@@ -80,7 +80,7 @@ class SaleController extends Controller
         $url = fn (string $name) => cp_route('tickets.'.$name, ['ticketSale' => $sale->id]);
         $canManage = Gate::allows('manage tickets');
         $valid = Ticket::query()->where('sale_id', $sale->id)->where('status', TicketStatus::Valid->value);
-        $sold = (clone $valid)->count();
+        $sold = (int) $sale->getAttribute('sold');
         $refundable = $this->refundable($sale)->count();
 
         return Inertia::render('tickets::Sale', [
@@ -210,6 +210,15 @@ class SaleController extends Controller
             GuestList::filename($sale),
             ['Content-Type' => 'text/csv; charset=utf-8', 'Cache-Control' => 'private, no-store'],
         );
+    }
+
+    /**
+     * @param  Builder<Sale>  $sales
+     * @return Builder<Sale>
+     */
+    private function withSold(Builder $sales): Builder
+    {
+        return $sales->withCount(['tickets as sold' => fn ($query) => $query->where('status', TicketStatus::Valid->value)]);
     }
 
     private function find(int $id): Sale
