@@ -41,8 +41,8 @@ return [
         'waiting' => 'Connected. Mollie is still checking the account, which can take a few days. After that the sale starts by itself.',
         'not_connected' => 'The account was not connected. Please try again.',
         'no_profile' => 'This Mollie account has no website in it yet. Please add one at Mollie first.',
-        'other_account' => 'This is not the account used so far (:name). That one is still needed. You can change it when the dates with tickets sold are over and all payments and refunds are done.',
-        'in_use' => 'The account is still needed. You can disconnect it when the dates with tickets sold are over and all payments and refunds are done.',
+        'other_account' => 'This is not the account used so far (:name). That one is still needed. You can change it when the dates with tickets sold are over and all payments and refunds are done, at the latest a year after the last payment or refund request.',
+        'in_use' => 'The account is still needed. You can disconnect it when the dates with tickets sold are over and all payments and refunds are done, at the latest a year after the last payment or refund request.',
     ],
 
     'section_sale' => 'Sale',

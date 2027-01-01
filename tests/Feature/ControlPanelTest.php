@@ -674,3 +674,21 @@ it('replaces the door link and deletes only a sale without orders', function () 
     $this->delete(cp_route('tickets.destroy', ['ticketSale' => $empty->id]))->assertRedirect();
     expect(Sale::query()->pluck('id')->all())->toBe([$sale->id])->and($empty->occurrence->fresh()->tickets_url)->toBeNull();
 });
+
+it('takes the seats taken and the tickets sold from one look at the database', function () {
+    $this->signIn();
+    $sale = $this->sale();
+
+    // Somebody buys right after the sale has been read.
+    $bought = false;
+    DB::listen(function ($query) use ($sale, &$bought) {
+        if (! $bought && str_starts_with($query->sql, 'select') && preg_match('/from .ticket_sales./', $query->sql)) {
+            $bought = true;
+            $this->paidOrder($sale, [1]);
+        }
+    });
+
+    $figures = $this->get(cp_route('tickets.show', ['ticketSale' => $sale->id]))->assertOk()->inertiaProps('figures');
+
+    expect($bought)->toBeTrue()->and($figures[1]['value'])->toBe(0);
+});

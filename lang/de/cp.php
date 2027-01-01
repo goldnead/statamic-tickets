@@ -41,8 +41,8 @@ return [
         'waiting' => 'Verbunden. Mollie prüft das Konto noch, das kann ein paar Tage dauern. Danach startet der Verkauf von selbst.',
         'not_connected' => 'Das Konto wurde nicht verbunden. Bitte versuch es noch einmal.',
         'no_profile' => 'In diesem Mollie-Konto ist noch keine Website eingetragen. Bitte trag bei Mollie zuerst eine ein.',
-        'other_account' => 'Das ist ein anderes Konto als bisher (:name). Das alte wird noch gebraucht. Wechseln kannst du, wenn die Termine mit verkauften Karten vorbei und alle Zahlungen und Erstattungen erledigt sind.',
-        'in_use' => 'Das Konto wird noch gebraucht. Trennen kannst du es, wenn die Termine mit verkauften Karten vorbei und alle Zahlungen und Erstattungen erledigt sind.',
+        'other_account' => 'Das ist ein anderes Konto als bisher (:name). Das alte wird noch gebraucht. Wechseln kannst du, wenn die Termine mit verkauften Karten vorbei und alle Zahlungen und Erstattungen erledigt sind, spätestens ein Jahr nach der letzten Zahlung oder Erstattungsanfrage.',
+        'in_use' => 'Das Konto wird noch gebraucht. Trennen kannst du es, wenn die Termine mit verkauften Karten vorbei und alle Zahlungen und Erstattungen erledigt sind, spätestens ein Jahr nach der letzten Zahlung oder Erstattungsanfrage.',
     ],
 
     'section_sale' => 'Verkauf',
